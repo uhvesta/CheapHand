@@ -1,5 +1,5 @@
-//! MCP servers. The Copilot runtime starts them, connects to them and offers their tools to the
-//! model; this file only gathers what is configured and puts it in the runtime's shape.
+//! MCP servers. The Copilot runtime starts them and connects to them; this file only gathers what is
+//! configured and puts it in the runtime's shape.
 
 use std::fs;
 use std::path::Path;
@@ -10,6 +10,7 @@ use crate::config::{Config, ConfigError, Env};
 use crate::install::switch;
 use crate::json::Json;
 use crate::plugins::Plugin;
+use crate::served::key_of;
 
 /// The servers that the user turned off. Only the user's own settings say so, by name, so it holds
 /// for one of that name wherever it comes from.
@@ -81,6 +82,33 @@ pub fn switch_server(c: &Config, name: &str, on: bool) -> Result<(), ConfigError
     Ok(())
 }
 
+/// When a server runs, and for whom.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum Runs {
+    /// From the first call of one of its tools on, for the session that made it.
+    #[default]
+    OnUse,
+    /// The same, but one does for all sessions that would start it in the same way.
+    Shared,
+    /// From the beginning of each session.
+    Session,
+}
+
+impl Runs {
+    pub(crate) const NAMES: [&str; 3] = ["on_use", "shared", "session"];
+
+    pub(crate) fn of(name: &str) -> Option<Self> {
+        let all = [Self::OnUse, Self::Shared, Self::Session];
+        Self::NAMES
+            .iter()
+            .position(|n| *n == name)
+            .map(|at| all[at])
+    }
+}
+
+/// Where the server as the runtime takes it also has what is only for cheaphand.
+pub(crate) const OWN_PART: &str = "cheaphand";
+
 /// The files a repository keeps servers in, and the key each holds them under.
 const PROJECT_FILES: [(&str, &str); 3] = [
     (".mcp.json", "mcpServers"),
@@ -131,8 +159,18 @@ pub(crate) fn mcp_servers(
         if out.contains_key(&name) || (i >= own && v.flag("disabled")) {
             continue;
         }
+        let runs = [v.text("runs"), &c.mcp_runs];
+        let runs = runs.into_iter().find(|r| !r.is_empty()).unwrap_or_default();
+        if Runs::of(runs).is_none() {
+            notes.push(format!(
+                "The MCP server {name} runs {runs:?}, which is none of {}, so it starts when it is used.",
+                Runs::NAMES.join(", ")
+            ));
+        }
         match server(&v, &env) {
-            Ok(s) => {
+            Ok(mut s) => {
+                let key = key_of(&name, &v);
+                s[OWN_PART] = json!({"runs": runs, "about": v.text("description"), "key": key, "tools": s.at("tools")});
                 out.insert(name, s);
             }
             Err(_) if c.servers_off.has(&name) => {}

@@ -1,149 +1,136 @@
 //! The MCP servers of a session: how they are, and which the user turned off. That is up to the
-//! settings, which the engine reads; here the runtime is made to go by them.
+//! settings, which the engine reads. The engine also starts them, once the model uses one.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use std::sync::Arc;
 
 use cheaphand_protocol::{Event, McpServer};
-use serde_json::{Value, json};
+use serde_json::Value;
 
-use super::{Ask, Core, Fx};
+use super::{Core, Fx};
 use crate::json::Json;
 use crate::mcp::ServersOff;
-
-/// How often an MCP server that ended is started again.
-const MOST_FALLS: u32 = 3;
+use crate::served::{Served, Wish};
+use crate::toolset::{Doer, SERVERS};
 
 const OFF: &str = "disabled";
+/// It starts when it is used.
+const UNUSED: &str = "unused";
+/// Signs in to a server, which has to have been started for that.
+pub(crate) const LOGIN_TO: &str = "session.mcp.oauth.login";
 
 #[derive(Debug, Default)]
 pub(crate) struct Servers {
     pub off: ServersOff,
-    /// Those that the runtime has, by name, and whether each is on there.
-    there: Vec<(String, bool)>,
-    /// Those that are being turned on or off. The runtime answers calls in no order, so the next one
-    /// for a server waits for the last.
-    moving: HashSet<String>,
-    /// What was told of each that isn't there.
+    /// Those that the session has, on or off, and how each is.
+    all: Vec<Arc<Served>>,
+    there: Vec<McpServer>,
+    /// What was told of each that isn't as it should be.
     told: HashMap<String, String>,
-    /// How often each of them ended by itself.
-    fallen: HashMap<String, u32>,
 }
 
 impl Servers {
-    /// The session is opened with these.
-    pub fn begin(&mut self, names: impl Iterator<Item = String>) {
-        self.there = names.map(|n| (n.clone(), !self.off.has(&n))).collect();
-        self.moving.clear();
-    }
-
-    pub fn is_moving(&self) -> bool {
-        !self.moving.is_empty()
-    }
-
-    pub fn any_on(&self) -> bool {
-        self.there.iter().any(|t| t.1)
-    }
-}
-
-fn mcp_server(s: &Value) -> McpServer {
-    let name = if s.text("name").is_empty() {
-        s.text("serverName")
-    } else {
-        s.text("name")
-    };
-    McpServer {
-        name: name.to_owned(),
-        status: s.text("status").to_owned(),
-        error: s.text("error").to_owned(),
-        ..McpServer::default()
+    /// The session is opened with these. How one is that was there before is still known.
+    pub fn begin(&mut self, all: &[Arc<Served>]) {
+        let new = |s: &Arc<Served>| {
+            let known = self.there.iter().find(|t| t.name == s.name).cloned();
+            known.unwrap_or_else(|| McpServer {
+                name: s.name.clone(),
+                status: UNUSED.to_owned(),
+                tools: s.names(),
+                ..McpServer::default()
+            })
+        };
+        self.there = all.iter().map(new).collect();
+        self.all = all.to_vec();
     }
 }
 
 impl Core {
+    /// What a call of one of the servers' tools wants, or `None` for any other tool.
+    pub(super) fn wish(&self, tool: &str, args: &Value) -> Option<Wish> {
+        match self.tools.doer(tool)? {
+            Doer::Servers(_) => Some(Wish::read(args, &self.servers.all)),
+            Doer::Served(t) => Some(Wish {
+                server: t.server.name.clone(),
+                tool: t.tool.text("name").to_owned(),
+                args: Some(args.clone()),
+            }),
+            _ => None,
+        }
+    }
+
+    /// The server of this name, as it was known when the session was opened.
+    fn served(&self, name: &str) -> Option<&Arc<Served>> {
+        self.servers.all.iter().find(|s| s.name == name)
+    }
+
+    /// Whether a rule says that this never runs, whoever else lets it.
+    pub fn forbids_served(&self, w: &Wish) -> Option<String> {
+        if self.servers.off.has(&w.server) {
+            return Some("The user turned this MCP server off.".to_owned());
+        }
+        let tool = format!("{}/{}", w.server, w.tool);
+        let why = self.rules.forbids(&tool, "")?;
+        Some(format!("not run: {why}"))
+    }
+
+    /// Whether the model has no way to one that is on.
+    pub fn lacks_a_server(&self) -> bool {
+        // By the one tool it can call any.
+        if self.tools.doer(SERVERS).is_some() {
+            return false;
+        }
+        let on = |s: &&Arc<Served>| !self.servers.off.has(&s.name);
+        let has =
+            |s: &Arc<Served>| s.is_known() && s.names().is_empty() || self.tools.lists(&s.name);
+        self.servers.all.iter().filter(on).any(|s| !has(s))
+    }
+
     /// Only these are off from now on.
-    pub fn turn_off(&mut self, off: ServersOff, fx: &mut Fx) {
+    pub fn turn_off(&mut self, off: ServersOff) {
         self.servers.off = off;
-        self.settle_servers(fx);
-    }
-
-    /// Turns those on and off in the runtime that aren't as the user has them.
-    pub(super) fn settle_servers(&mut self, fx: &mut Fx) {
-        if !self.ready {
-            return;
-        }
-        let s = &mut self.servers;
-        let mut calls = Vec::new();
-        for (name, is) in &mut s.there {
-            let on = !s.off.has(name);
-            if on != *is && s.moving.insert(name.clone()) {
-                *is = on;
-                calls.push((name.clone(), on));
-            }
-        }
-        for (name, on) in calls {
-            self.move_server(name, on, fx);
-        }
-    }
-
-    fn move_server(&self, name: String, on: bool, fx: &mut Fx) {
-        let method = if on {
-            "session.mcp.enable"
-        } else {
-            "session.mcp.disable"
-        };
-        let params = self.of(json!({"serverName": name}));
-        // One that can't start says so itself.
-        fx.call(method, params, Ask::McpSwitch { name, told: !on });
-    }
-
-    pub(super) fn server_switched(&mut self, name: &str, fx: &mut Fx) {
-        self.servers.moving.remove(name);
-        self.settle_servers(fx);
     }
 
     /// The user turned `name` on or off, or with an empty name all of them.
     pub(super) fn switch_server(&mut self, name: &str, on: bool, fx: &mut Fx) {
         if on {
             let s = &mut self.servers;
-            let again = |n: &String| !name.is_empty() && n != name;
-            s.told.retain(|n, _| again(n));
-            s.fallen.retain(|n, _| again(n));
-            let known = s.there.iter().any(|t| t.0 == name);
-            if self.ready && !name.is_empty() && !s.off.has(name) {
-                if !known {
-                    fx.note(format!(
-                        "{name} is on. Sessions opened from now on start it where it is set up."
-                    ));
-                } else if s.moving.insert(name.to_owned()) {
-                    // It is on already, and is tried again.
-                    self.move_server(name.to_owned(), true, fx);
+            let tried = |t: &&mut McpServer| t.name == name || name.is_empty();
+            for t in s.there.iter_mut().filter(tried) {
+                if ["failed", "needs-auth"].contains(&t.status.as_str()) {
+                    UNUSED.clone_into(&mut t.status);
+                    t.error.clear();
                 }
+            }
+            let known = s.there.iter().any(|t| t.name == name);
+            // What the model was told of them in the beginning stands.
+            let told = self.tools.doer(SERVERS);
+            if let (Some(Doer::Servers(told)), Some(new)) = (told, self.served(name)) {
+                let line = new.line();
+                if !told.contains(&line) {
+                    let news = format!("The tool {SERVERS} has one more server:\n{line}");
+                    self.notices.push(news);
+                }
+            }
+            let s = &self.servers;
+            if self.ready && !name.is_empty() && !s.off.has(name) && !known {
+                fx.note(format!(
+                    "{name} is on. Sessions opened from now on have it where it is set up."
+                ));
             }
         }
         self.tell_servers(fx);
     }
 
-    /// Says how they are.
-    pub(super) fn tell_servers(&mut self, fx: &mut Fx) {
-        if self.ready {
-            let list = Ask::Mcp { show: true };
-            return fx.call("session.mcp.list", self.of(json!({})), list);
-        }
-        self.told_servers(&Value::Null, fx);
-    }
-
-    /// Tells of those in the runtime's list, and of those that are off.
-    pub(super) fn told_servers(&self, r: &Value, fx: &mut Fx) {
+    /// Says how they are, and which are off.
+    pub(super) fn tell_servers(&self, fx: &mut Fx) {
         let s = &self.servers;
-        let mut list: Vec<_> = r.list("servers").iter().map(mcp_server).collect();
-        // What was only named to the runtime, in case it brings that, isn't there.
-        let known = |n: &String| s.off.by_itself(n) || s.there.iter().any(|t| t.0 == *n);
-        list.retain(|m| m.status != OFF || known(&m.name));
-        for name in s.there.iter().map(|t| &t.0).chain(&s.off.names) {
+        let mut list = s.there.clone();
+        for name in &s.off.names {
             if !list.iter().any(|m| m.name == *name) {
                 list.push(McpServer {
                     name: name.clone(),
-                    status: "pending".to_owned(),
                     ..McpServer::default()
                 });
             }
@@ -161,67 +148,52 @@ impl Core {
         });
     }
 
-    /// Tells of a server that isn't there, once and not each time it is said.
-    pub(super) fn mcp_note(&mut self, s: &Value, fx: &mut Fx) {
-        let McpServer {
-            name,
-            status,
-            error,
-            ..
-        } = mcp_server(s);
-        if self.servers.off.has(&name) {
-            // One that nobody here knew of, such as the runtime's own.
-            let known = self.servers.there.iter().any(|t| t.0 == name);
-            if status != OFF && !known {
-                self.servers.there.push((name, true));
-                self.settle_servers(fx);
-            }
+    /// One is some other way now. What the user has to know of that is told once, and not each time
+    /// that it is said.
+    pub fn server_is(&mut self, data: &Value, fx: &mut Fx) {
+        let (name, error) = (data.text("serverName"), data.text("error"));
+        if self.servers.off.has(name) {
             return;
         }
-        let text = match status.as_str() {
+        let Some(t) = self.servers.there.iter_mut().find(|t| t.name == name) else {
+            return;
+        };
+        let text = match data.text("status") {
             "failed" if error.is_empty() => format!("The MCP server {name} failed to start."),
             "failed" => format!("The MCP server {name} failed: {error}"),
             "needs-auth" => format!("The MCP server {name} needs a sign-in: /mcp login {name}"),
-            "connected" => return drop(self.servers.told.remove(&name)),
+            // The runtime forgets one that failed.
+            "stopped" | "not_configured" if t.status != "failed" => {
+                UNUSED.clone_into(&mut t.status);
+                return;
+            }
+            is @ ("pending" | "connected") => {
+                is.clone_into(&mut t.status);
+                if is == "connected" {
+                    t.error.clear();
+                    self.servers.told.remove(name);
+                }
+                return;
+            }
             _ => return,
         };
-        if self.servers.told.insert(name, text.clone()).as_ref() != Some(&text) {
+        data.text("status").clone_into(&mut t.status);
+        error.clone_into(&mut t.error);
+        if self
+            .servers
+            .told
+            .insert(name.to_owned(), text.clone())
+            .as_ref()
+            != Some(&text)
+        {
             fx.note(text);
         }
     }
 
-    /// Starts an MCP server again that ended in the middle of a call. The call isn't made again,
-    /// since nobody knows how far it came: that is up to the model.
-    pub(super) fn mind_server(&mut self, data: &Value, fx: &mut Fx) {
-        let why = data.at("error").text("message");
-        let name = why
-            .strip_prefix("MCP server '")
-            .filter(|w| w.to_lowercase().contains("transport closed"))
-            .and_then(|w| w.split_once('\''));
-        let Some((name, _)) = name else {
-            return;
-        };
-        let s = &mut self.servers;
-        // Or the user turned it off meanwhile.
-        if s.off.has(name) || !s.moving.insert(name.to_owned()) {
-            return;
+    /// These are the tools of one by now.
+    pub fn server_has(&mut self, name: &str, tools: Vec<String>) {
+        if let Some(t) = self.servers.there.iter_mut().find(|t| t.name == name) {
+            t.tools = tools;
         }
-        let times = s.fallen.entry(name.to_owned()).or_default();
-        *times += 1;
-        if *times > MOST_FALLS {
-            s.moving.remove(name);
-            return fx.note(format!(
-                "The MCP server {name} ended again. /mcp turns it off and on."
-            ));
-        }
-        match s.there.iter_mut().find(|t| t.0 == name) {
-            Some(t) => t.1 = false,
-            None => s.there.push((name.to_owned(), false)),
-        }
-        // Once it is off it is found to be one that should be on.
-        self.move_server(name.to_owned(), false, fx);
-        fx.note(format!(
-            "The MCP server {name} ended by itself. It starts again."
-        ));
     }
 }

@@ -41,6 +41,7 @@ pub(crate) use own::{load_own, save_own};
 use permit::Pending;
 use pills::Put;
 pub(crate) use pills::{START, Want};
+pub(crate) use servers::LOGIN_TO;
 use swap::{Moving, Stage, Withheld};
 
 use crate::between::{Bounds, find_session, from_other};
@@ -53,6 +54,7 @@ use crate::profile::{Profile, Profiles, Sizes, Unpicked};
 use crate::prompt::{Prompts, tokens_of};
 use crate::rules::{Ground, Rules};
 use crate::runtime::sees;
+use crate::served::Wish;
 use crate::spending::{Charge, For, Ledger};
 use crate::store::{Owed, no_way_in, room_in, session_dir};
 use crate::text::{count, duration, first_line, next_paste, one_line};
@@ -150,16 +152,8 @@ pub(crate) enum Ask {
     Aside {
         question: String,
     },
-    Mcp {
-        show: bool,
-    },
     McpLogin {
         name: String,
-    },
-    /// An MCP server was turned on or off. A failure is only `told` where the user asked for it.
-    McpSwitch {
-        name: String,
-        told: bool,
     },
     /// The conversation as it was written down, for a turn that goes on in another runtime.
     Caught,
@@ -291,6 +285,8 @@ pub(crate) struct Fx {
     pub sizes: Option<Sizes>,
     pub jobs: Vec<JobSpec>,
     pub agents: Vec<AgentSpec>,
+    /// Calls of the tools of MCP servers, and what each wants.
+    pub served: Vec<(String, Wish)>,
     /// How far the agent says that it is with its intent: the call, and its arguments.
     pub progress: Vec<(String, Value)>,
     /// What requests took, to be written down.
@@ -766,9 +762,8 @@ impl Core {
         text.replace("{context}", &self.context_path().display().to_string())
     }
 
-    /// What the model has in every request, piece by piece. `mcp` is the size of the MCP tools,
-    /// which the runtime knows.
-    fn loaded(&self, mcp: u64) -> Vec<ContextPart> {
+    /// What the model has in every request, piece by piece.
+    fn loaded(&self) -> Vec<ContextPart> {
         let mut all = Vec::new();
         if let Some(p) = &self.profile {
             let timeout = self.opts.bash_timeout;
@@ -778,7 +773,6 @@ impl Core {
                 .sizes(p, &self.tools, &self.own_prompt, timeout);
             all[0].1 += tokens_of(&self.opts.role);
         }
-        all.push(("the tools of MCP servers".to_owned(), mcp));
         let intent = self.told_intent.as_deref().unwrap_or_default();
         all.push(("the pinned intent".to_owned(), tokens_of(intent)));
         let all: Vec<_> = all.iter().map(|(name, n)| (name.as_str(), *n)).collect();
@@ -890,7 +884,6 @@ impl Core {
             && self.questions.is_empty()
             && self.unkept.is_none()
             && !self.login.is_open()
-            && !self.servers.is_moving()
     }
 
     /// It isn't looked at for a while.
@@ -920,7 +913,6 @@ impl Core {
             && self.moving.is_none()
             && self.unkept.is_none()
             && !self.login.is_open()
-            && !self.servers.is_moving()
     }
 
     /// The runtime ended in the middle of a turn, and the next one has what was written down.
@@ -1175,11 +1167,7 @@ impl Core {
             Command::Mcp => self.tell_servers(fx),
             Command::McpLogin { name } if self.ready => {
                 let params = json!({"serverName": name, "clientName": "cheaphand"});
-                fx.call(
-                    "session.mcp.oauth.login",
-                    self.of(params),
-                    Ask::McpLogin { name },
-                );
+                fx.call(LOGIN_TO, self.of(params), Ask::McpLogin { name });
             }
             // The engine has written it down.
             Command::McpSwitch { name, on } => self.switch_server(&name, on, fx),
@@ -1617,6 +1605,9 @@ impl Core {
             let why = self.doomed.remove(at).1;
             return self.refused(call, why, fx);
         }
+        if let Some(wish) = self.wish(name, args) {
+            return fx.served.push((call, wish));
+        }
         let Some(doer) = self.tools.doer(name).cloned() else {
             return refuse(fx, "There is no such tool.");
         };
@@ -1661,6 +1652,7 @@ impl Core {
                 });
             }
             Doer::Ask => return self.ask_user(call, &args.unpacked(), fx),
+            Doer::Servers(_) | Doer::Served(_) => return,
             Doer::Progress => return fx.progress.push((call, args.unpacked())),
             Doer::File => match self.file_call(name, args) {
                 Err(why) => return self.refused(call, why, fx),

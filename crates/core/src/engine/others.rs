@@ -97,7 +97,7 @@ impl Engine {
             Word::Says { text } => self.with_core(|c, now, fx| c.hear(text, now, fx)).await,
             Word::Release { session } => self.release(session),
             // One that rests has none that run, and needn't wake for it.
-            Word::Servers if self.is_resting() => self.look_at_servers().await,
+            Word::Servers if self.is_resting() => self.look_at_servers(),
             Word::Servers => self.servers(Command::Mcp).await,
             Word::Bounds(most) => {
                 self.with_core(|c, _, fx| c.bound(most, fx)).await;

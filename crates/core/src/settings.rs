@@ -127,6 +127,8 @@ pub static SETTINGS: &[Setting] = &[
     setting("provider", Object, "", &[], "A model provider with your own key, in place of GitHub Copilot."),
     setting("mcp", Flag, "true", &[], "Use MCP servers. While this is off none starts, whatever brings it, also those that are added later. /mcp does the same."),
     setting("mcp_off", List, "", &[], "MCP servers that are switched off, by name, wherever they come from. /mcp does the same."),
+    setting("mcp_runs", Text, "on_use", &["on_use", "shared", "session"], "When an MCP server runs: on_use (from the first call of one of its tools on, for that session), shared (the same, but one does for all sessions that have the same folder, environment and setup for it), or session (from the beginning of each session). Sessions that share one share all it holds, such as an open browser with its sign-ins, and what one does there the others see. \"runs\" of a server in mcp_servers says it for that one."),
+    setting("mcp_listed", Flag, "false", &[], "Give the model all there is to know of every MCP tool with each request, in place of a line for each server and the rest once it asks. It costs more, and is for a model that doesn't manage to look tools up. A profile can say so for the models that it is for."),
     setting("mcp_servers", Object, "", &[], "Programs that give the model more tools: a name for each, and what starts it. cheaphand mcp add writes one."),
 ];
 

@@ -17,16 +17,15 @@ use copilot_sdk::session::Session;
 use copilot_sdk::subscription::EventSubscription;
 use copilot_sdk::tool::ToolHandler;
 use copilot_sdk::types::{
-    CreateSessionInstructionOptions, CreateSessionOptions, DeferMode, ElicitationRequest,
-    ElicitationResult, InfiniteSessionConfig, McpServerConfig, NamedProviderConfig,
-    PermissionRequestData, RequestId, ResumeSessionOptions, SessionEventOptions,
-    SessionHookOptions, SessionId, SessionInferenceOptions, SessionInteractionOptions,
-    SessionMcpOptions, SessionPermissionOptions, SessionStateOptions, SessionToolOptions,
-    SystemMessageConfig, Tool, ToolBinaryResult, ToolInvocation, ToolNamespace, ToolResultExpanded,
-    ToolSearchConfig,
+    CreateSessionInstructionOptions, CreateSessionOptions, ElicitationRequest, ElicitationResult,
+    InfiniteSessionConfig, NamedProviderConfig, PermissionRequestData, RequestId,
+    ResumeSessionOptions, SessionEventOptions, SessionHookOptions, SessionId,
+    SessionInferenceOptions, SessionInteractionOptions, SessionMcpOptions,
+    SessionPermissionOptions, SessionStateOptions, SessionToolOptions, SystemMessageConfig,
+    ToolBinaryResult, ToolInvocation, ToolResultExpanded, ToolSearchConfig,
 };
-use copilot_sdk::{Client, ClientMode, Error as SdkError, IndexMap, ToolResult};
-use serde_json::{Map, Value, json};
+use copilot_sdk::{Client, ClientMode, Error as SdkError, ToolResult};
+use serde_json::{Value, json};
 use thiserror::Error;
 use tokio::io::{AsyncRead, ReadBuf};
 use tokio::process::{Child, ChildStdout, Command};
@@ -39,6 +38,7 @@ use crate::core::{PROVIDER_NAME, tier_of};
 use crate::json::Json;
 use crate::picture::read_picture;
 use crate::runtimes::of_terminal;
+use crate::serving::Given;
 use crate::text::is_image;
 use crate::toolset::Toolset;
 
@@ -55,10 +55,6 @@ const LAST_BREATH: Duration = Duration::from_secs(1);
 /// The conversation then isn't the one that the provider has cached, and is paid for in full. Where
 /// the provider won't take it any more, the runtime leaves it out by itself and asks once more.
 const STRIPS: &str = "COPILOT_STRIP_REASONING_ON_RESUME";
-/// With more tools than this the model gets those of MCP servers by their names only, and a tool
-/// to look their schemas up with. Below it the look-up would cost more than it spares.
-const MANY_TOOLS: u32 = 20;
-
 #[derive(Debug, Error)]
 pub(crate) enum RuntimeError {
     #[error("The Copilot runtime at {} can't be started: {source}. Run `cheaphand setup` again.", program.display())]
@@ -191,8 +187,8 @@ fn temp_of(env: &Env) -> PathBuf {
 }
 
 /// An MCP server is started by the runtime, and is to find what it would without it: the temporary
-/// folder, and what the runtime doesn't have of the session's terminal.
-pub(crate) fn with_own(server: &mut Value, env: &Env) {
+/// folder, and, with `terminal`, what the runtime doesn't have of the session's.
+pub(crate) fn with_own(server: &mut Value, env: &Env, terminal: bool) {
     if server.text("command").is_empty() {
         return;
     }
@@ -204,7 +200,9 @@ pub(crate) fn with_own(server: &mut Value, env: &Env) {
         o.entry("TMPDIR")
             .or_insert_with(|| json!(temp_of(env).display().to_string()));
         // Not where it is or what ran last, which changes with it.
-        let passes = |k: &&String| of_terminal(k) && !["PWD", "OLDPWD", "_"].contains(&k.as_str());
+        let passes = |k: &&String| {
+            terminal && of_terminal(k) && !["PWD", "OLDPWD", "_"].contains(&k.as_str())
+        };
         for k in env.keys().filter(passes) {
             o.entry(k).or_insert_with(|| json!(env[k]));
         }
@@ -453,6 +451,21 @@ pub(crate) fn tool_result(text: &str, ok: bool, cwd: &Path) -> ToolResult {
     })
 }
 
+/// What a call of an MCP server's tool gave, as the runtime told it.
+pub(crate) fn served_result(g: Given) -> ToolResult {
+    let pictures = g.pictures.into_iter().take(MOST_PICTURES);
+    let pictures: Vec<_> = pictures
+        .filter_map(|p| serde_json::from_value(p).ok())
+        .collect();
+    // It has put aside what was too long.
+    let result = ToolResultExpanded::new(g.text, g.how).with_skip_large_output_processing(true);
+    ToolResult::Expanded(if pictures.is_empty() {
+        result
+    } else {
+        result.with_binary_results(pictures)
+    })
+}
+
 pub(crate) fn permission_result(allow: bool, feedback: &str) -> PermissionResult {
     if allow {
         PermissionResult::approve_once()
@@ -476,9 +489,10 @@ pub(crate) struct SessionSetup {
     /// It is a model of Copilot's, which may have a size by itself and a longer one.
     pub tiers: bool,
     pub tools: Toolset,
+    /// It is there for MCP servers, whose tools it has and no others.
+    pub serves: bool,
     /// Seconds a command may take when the model doesn't say.
     pub timeout: u64,
-    pub mcp: Map<String, Value>,
     /// The names of servers that aren't started, one of the runtime's own among them.
     pub mcp_off: Vec<String>,
     pub hook_dirs: Vec<PathBuf>,
@@ -486,8 +500,6 @@ pub(crate) struct SessionSetup {
     /// The provider's models take pictures.
     pub vision: bool,
     pub compact: Option<InfiniteSessionConfig>,
-    /// All tools as another session has them, whose MCP servers this one does without.
-    pub as_there: Vec<Value>,
 }
 
 /// What the runtime is told of a model it doesn't know.
@@ -531,41 +543,7 @@ pub(crate) enum CantOpen {
     Setup(String),
 }
 
-/// The tools `own` and those of MCP servers, as the runtime names them to the model in the session that
-/// `there` is of: what goes to the model is the same to the letter.
-fn in_their_order(mut own: Vec<Tool>, there: &[Value]) -> Vec<Tool> {
-    let one = |t: &Value| {
-        if let Some(at) = own.iter().position(|o| o.name == t.text("name")) {
-            return Some(own.swap_remove(at));
-        }
-        let server = Some(t.text("mcpServerName")).filter(|s| !s.is_empty())?;
-        let schema = match t.at("input_schema") {
-            Value::Null => json!({"type": "object", "properties": {}}),
-            s => s.clone(),
-        };
-        let mut o = Tool::new(t.text("name"))
-            .with_description(t.text("description"))
-            .with_parameters(schema)
-            .with_overrides_built_in_tool(true)
-            .with_defer(DeferMode::Never);
-        if t.flag("deferLoading") {
-            // Some models get those of a server together.
-            let about = format!("MCP server \"{server}\".");
-            o = o.with_defer(DeferMode::Auto);
-            o.namespace = Some(ToolNamespace::new(server).with_description(about));
-        }
-        Some(o)
-    };
-    there.iter().filter_map(one).collect()
-}
-
 impl SessionSetup {
-    /// A session that names the tools of MCP servers to the model and doesn't start them.
-    pub fn stands_in(&mut self, there: Vec<Value>) {
-        self.as_there = there;
-        self.mcp.clear();
-    }
-
     /// Whether the runtime has the tools that the profile wants of it. It would leave out others
     /// without a word.
     async fn look_for_tools(&self, client: &Client) -> Result<(), CantOpen> {
@@ -596,20 +574,15 @@ impl SessionSetup {
             session: self.id.clone(),
             to,
         });
-        let mut tools = self.tools.declared(self.timeout);
-        if !self.as_there.is_empty() {
-            tools = in_their_order(tools, &self.as_there);
-        }
-        let tools: Vec<_> = tools
+        let tools: Vec<_> = self
+            .tools
+            .declared(self.timeout)
             .into_iter()
             .map(|t| t.with_handler(asks.clone()))
             .collect();
-        let mut allowed = vec!["custom:*".to_owned(), "mcp:*".to_owned()];
+        let first = if self.serves { "mcp:*" } else { "custom:*" };
+        let mut allowed = vec![first.to_owned()];
         allowed.extend(self.tools.builtins().map(|b| format!("builtin:{b}")));
-        let search = !self.mcp.is_empty() || !self.as_there.is_empty();
-        if search {
-            allowed.push("builtin:tool_search_tool".to_owned());
-        }
         let mut inference = SessionInferenceOptions::new();
         let (model, long) = tier_of(&self.model);
         if long {
@@ -632,11 +605,6 @@ impl SessionSetup {
             github =
                 github.with_capi(copilot_sdk::types::CapiSessionOptions::new().with_enabled(false));
         }
-        let servers: IndexMap<String, McpServerConfig> = self
-            .mcp
-            .into_iter()
-            .filter_map(|(name, v)| Some((name, serde_json::from_value(v).ok()?)))
-            .collect();
         let mut state = SessionStateOptions::new();
         if let Some(c) = self.compact {
             state = state.with_infinite_sessions(c);
@@ -647,14 +615,9 @@ impl SessionSetup {
         let tools = SessionToolOptions::new()
             .with_definitions(tools)
             .with_available_tools(allowed)
-            .with_search(
-                ToolSearchConfig::new()
-                    .with_enabled(search)
-                    .with_defer_threshold(MANY_TOOLS),
-            );
-        let mcp = SessionMcpOptions::new()
-            .with_servers(servers)
-            .with_disabled_servers(self.mcp_off);
+            .with_search(ToolSearchConfig::new().with_enabled(false));
+        // Those of the user's are started when they are used, see `serving`.
+        let mcp = SessionMcpOptions::new().with_disabled_servers(self.mcp_off);
         let interaction =
             SessionInteractionOptions::new().with_on_elicitation_request(asks.clone());
         let permissions = SessionPermissionOptions::new().with_on_request(asks);

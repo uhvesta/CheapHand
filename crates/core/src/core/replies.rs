@@ -8,6 +8,7 @@ use super::{Ask, Branched, Core, Fx, cost_of, name_of, parts_of, tier_of};
 use crate::between::conversation_path;
 use crate::json::Json;
 use crate::profile::{Sizes, is_small};
+use crate::prompt::OF_SERVERS;
 use crate::runtime::CantOpen;
 use crate::spending::{For, unheard};
 use crate::store::no_way_in;
@@ -96,7 +97,6 @@ impl Core {
 
     fn open_done(&mut self, now: u64, fx: &mut Fx) {
         self.ready = true;
-        self.settle_servers(fx);
         if std::mem::replace(&mut self.greeted, true) {
             // It is open again with another profile, and only the runtime has to hear of it all.
             return self.opened_again(now, fx);
@@ -141,13 +141,6 @@ impl Core {
         self.mind_intent();
         if self.has_intent() {
             self.push_intent(fx);
-        }
-        if !self.opts.child {
-            fx.call(
-                "session.mcp.list",
-                self.of(json!({})),
-                Ask::Mcp { show: false },
-            );
         }
         if self.resuming && !self.items.is_empty() {
             // It may be past the limit already; what was typed waits until that is known.
@@ -305,7 +298,9 @@ impl Core {
                     self.push_usage(fx);
                 }
                 if show {
-                    let mcp = i.num("mcpToolsTokens");
+                    let loaded = self.loaded();
+                    let mcp = loaded.iter().find(|p| p.name == OF_SERVERS);
+                    let mcp = mcp.map_or(0, |p| p.tokens);
                     let parts = parts_of(&[
                         ("system prompt", i.num("systemTokens")),
                         ("tools", i.num("toolDefinitionsTokens").saturating_sub(mcp)),
@@ -314,7 +309,7 @@ impl Core {
                     ]);
                     fx.events.push(Event::Context {
                         parts,
-                        loaded: self.loaded(mcp),
+                        loaded,
                         limit: self.limit,
                         compact_at: self.compact_at(),
                         profile: self.profile_name().to_owned(),
@@ -389,8 +384,6 @@ impl Core {
                 question,
                 answer: r.text("answer").to_owned(),
             }),
-            Ask::Mcp { show: true } => self.told_servers(r, fx),
-            Ask::Mcp { show: false } => r.list("servers").iter().for_each(|s| self.mcp_note(s, fx)),
             Ask::McpLogin { name } => match r.text("authorizationUrl") {
                 "" => fx.note(format!("The MCP server {name} is signed in.")),
                 url => fx.events.push(Event::Device {
@@ -402,7 +395,6 @@ impl Core {
             // What comes of these is told by events.
             Ask::Send => self.was_sent(fx),
             Ask::Compact | Ask::SwapAbort | Ask::SwapCompact | Ask::SwapGo | Ask::Other => {}
-            Ask::McpSwitch { name, .. } => self.server_switched(&name, fx),
         }
     }
 
@@ -507,14 +499,7 @@ impl Core {
             | Ask::LoginBegin
             | Ask::Aside { .. }
             | Ask::McpLogin { .. } => fx.error(friendly(why)),
-            Ask::Mcp { show: true } => fx.error(why),
-            Ask::McpSwitch { name, told } => {
-                if told {
-                    fx.error(friendly(why));
-                }
-                self.server_switched(&name, fx);
-            }
-            Ask::Stopped(_) | Ask::Mcp { show: false } | Ask::GiveUp | Ask::Other => {}
+            Ask::Stopped(_) | Ask::GiveUp | Ask::Other => {}
         }
     }
 }

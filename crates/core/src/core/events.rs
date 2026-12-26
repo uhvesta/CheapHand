@@ -11,6 +11,7 @@ use crate::json::Json;
 use crate::spending::{For, tally_of};
 use crate::store::time_of;
 use crate::text::{first_line, one_line, without_paths};
+use crate::toolset::SERVERS;
 use crate::transcript::fold;
 
 /// The name that a provider of the user's own is given in the runtime.
@@ -127,17 +128,29 @@ fn of_call(tool: &str, args: &Value) -> String {
 pub(crate) fn tool_line(tool: &str, args: &Value) -> (String, String) {
     match of_the_cli(tool, args) {
         Some((tool, shown)) => (tool.to_owned(), shown),
-        None => (tool.to_owned(), of_call(tool, args)),
+        None => shown(tool, args),
     }
 }
 
 fn tool_start(data: &Value) -> Event {
-    let tool = data.text("toolName");
+    let (tool, args) = shown(data.text("toolName"), data.at("arguments"));
     Event::ToolStart {
         id: data.text("toolCallId").to_owned(),
-        tool: tool.to_owned(),
-        args: of_call(tool, data.at("arguments")),
+        tool,
+        args,
     }
+}
+
+fn shown(tool: &str, args: &Value) -> (String, String) {
+    // The tool of an MCP server, by the name that rules have for it.
+    if tool == SERVERS && !args.text("server").is_empty() {
+        let args = args.unpacked();
+        let name = [args.text("server"), args.text("tool")];
+        let name = name.join("/").trim_end_matches('/').to_owned();
+        let given = args.get("args").map(Value::to_string);
+        return (name, given.unwrap_or_default());
+    }
+    (tool.to_owned(), of_call(tool, args))
 }
 
 fn tool_end(data: &Value) -> Event {
@@ -511,7 +524,6 @@ impl Core {
             "tool.execution_complete" => {
                 let call = data.text("toolCallId");
                 self.open_calls.retain(|c| c != call);
-                self.mind_server(data, fx);
                 if !self.ended.iter().any(|c| c == call) {
                     fx.events.push(tool_end(data));
                 }
@@ -601,11 +613,7 @@ impl Core {
                 fx.events.push(Event::Compacting)
             }
             "session.compaction_complete" => self.compaction(data, now, fx),
-            "session.mcp_servers_loaded" => data
-                .list("servers")
-                .iter()
-                .for_each(|s| self.mcp_note(s, fx)),
-            "session.mcp_server_status_changed" => self.mcp_note(data, fx),
+            "session.mcp_server_status_changed" => self.server_is(data, fx),
             "session.managed_settings_resolved"
                 if data.flag("bypassPermissionsDisabled") || data.flag("failClosed") =>
             {

@@ -43,6 +43,11 @@ pub fn call(tool: &str, args: Value) -> Say {
     says("").and(tool, args)
 }
 
+/// A call of an MCP server's tool, by the one tool that there is for those.
+pub fn of_server(server: &str, tool: &str, args: Value) -> Say {
+    call("mcp", json!({"server": server, "tool": tool, "args": args}))
+}
+
 pub fn bash(command: &str) -> Say {
     call("bash", json!({"command": command}))
 }

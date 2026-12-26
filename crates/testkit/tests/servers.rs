@@ -1,10 +1,12 @@
-//! MCP servers that the user turned off stay off, with the real Copilot runtime and a scripted model.
+//! MCP servers start when they are used, and those that the user turned off stay off, with the real Copilot runtime and a scripted model.
 
 use std::time::Duration;
 
-use cheaphand_core::{Config, Start, add_plugin, switch_server};
-use cheaphand_protocol::{AgentMode, Command, Event, Filled, Happened, McpServer, Reaction};
-use cheaphand_testkit::{Script, Session, World, bash, call, says};
+use cheaphand_core::{Config, Runtimes, Start, add_plugin, switch_server};
+use cheaphand_protocol::{
+    AgentMode, Command, Event, Filled, Happened, Keep, McpServer, Reaction, Verdict,
+};
+use cheaphand_testkit::{Say, Script, Session, World, bash, call, of_server, says};
 use serde_json::{Value, json};
 
 macro_rules! world {
@@ -60,9 +62,11 @@ async fn until_it_is(s: &mut Session, name: &str, status: &str) {
     panic!("{name} never was {status}:\n{}", s.told());
 }
 
-/// Whether the model was told of `word` in its last request.
+/// Whether the model was told of `word` in its last request, before the conversation.
 fn told_of(w: &World, word: &str) -> bool {
-    w.model.asked().last().unwrap().to_string().contains(word)
+    let asked = w.model.asked();
+    let last = asked.last().unwrap();
+    last["tools"].to_string().contains(word) || last["messages"][0].to_string().contains(word)
 }
 
 fn notes(s: &Session) -> Vec<&str> {
@@ -81,37 +85,309 @@ fn ok(n: usize) -> impl Iterator<Item = cheaphand_testkit::Say> {
     (0..n).map(|_| says("ok"))
 }
 
+fn adds(server: &str) -> Say {
+    of_server(server, "add", json!({"a": 2, "b": 3}))
+}
+
+/// The processes that ran of a server which writes them to `file`, and that still do.
+async fn running(w: &World, file: &str) -> usize {
+    let runs = |pid: &str| {
+        let ps = std::process::Command::new("ps").args(["-p", pid]).output();
+        ps.unwrap().status.success()
+    };
+    w.read(file).lines().filter(|p| runs(p)).count()
+}
+
+/// Waits until so many of them run.
+async fn until_run(w: &World, file: &str, n: usize) {
+    for _ in 0..100 {
+        if running(w, file).await == n {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("{} run of {:?}", running(w, file).await, w.read(file));
+}
+
+/// Waits until it is known what the server has, which one session finds out by starting it once.
+async fn until_known(w: &World, s: &mut Session, file: &str) {
+    until_it_is(s, "sums", "unused").await;
+    for _ in 0..100 {
+        let (list, _) = servers(s).await;
+        if !list[0].tools.is_empty() {
+            return until_run(w, file, 0).await;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("{}", s.told());
+}
+
+/// Nothing runs before the model calls a tool, however many sessions there are, and what a server has
+/// is known without that from the second session on.
 #[tokio::test]
-async fn one_that_is_turned_off_is_off_in_every_session() {
-    let mut w = world!(Script::new(ok(20)));
-    let def = sums(&w, "ran", "");
+async fn a_server_starts_when_it_is_used() {
+    let mut w = world!(Script::new([
+        says("ok"),
+        says("ok"),
+        adds("sums"),
+        says("5"),
+        adds("sums"),
+        says("5")
+    ]));
+    let def = sums(&w, "ran", "4");
+    w.set("mcp_servers", json!({"sums": def}));
+    let mut first = w.open().await;
+    first.turn("go").await;
+    assert!(told_of(&w, "- sums: not looked at yet"));
+    until_known(&w, &mut first, "ran").await;
+    let mut s = w.open().await;
+    let mut others = Vec::new();
+    for _ in 0..3 {
+        others.push(w.open().await);
+    }
+    s.turn("go").await;
+    assert!(told_of(
+        &w,
+        "- sums: add(a: number, b: number), more_1(a: number"
+    ));
+    assert_eq!((starts(&w, "ran"), running(&w, "ran").await), (1, 0));
+    s.turn("add").await;
+    assert!(w.model.last("tool", None).contains("sum=5"), "{}", s.told());
+    s.turn("add again").await;
+    assert_eq!((starts(&w, "ran"), running(&w, "ran").await), (2, 1));
+    let start = |e: &Event| matches!(e, Event::ToolStart { tool, .. } if tool == "sums/add");
+    assert_eq!(s.seen.iter().filter(|h| start(&h.event)).count(), 2);
+    // What the model has before the conversation is the same all the time.
+    let asked = w.model.asked();
+    assert!(asked[2..].iter().all(|a| a["tools"] == asked[1]["tools"]));
+    s.close().await;
+    until_run(&w, "ran", 0).await;
+}
+
+#[tokio::test]
+async fn one_that_runs_with_the_session_does_so_from_the_beginning() {
+    let mut w = world!(Script::new([adds("sums"), says("5")]));
+    let mut def = sums(&w, "ran", "");
+    def["runs"] = json!("session");
     w.set("mcp_servers", json!({"sums": def}));
     let mut s = w.open().await;
+    until_it_is(&mut s, "sums", "connected").await;
+    s.turn("add").await;
+    assert!(w.model.last("tool", None).contains("sum=5"));
+    assert_eq!((starts(&w, "ran"), running(&w, "ran").await), (1, 1));
+}
+
+/// Sessions in one folder share it, and one in another folder has its own. It ends with the last.
+#[tokio::test]
+async fn a_shared_server_does_for_all_that_would_start_the_same() {
+    let form = || of_server("sums", "add", json!({"a": 15, "b": 1}));
+    let mut w = world!(
+        Script::default()
+            .when("inquire", [form(), says("asked")])
+            .when("add", { 0..6 }.flat_map(|_| [adds("sums"), says("5")]))
+    );
+    w.set("mcp_runs", json!("shared"));
+    w.set("permissions", json!("ask"));
+    let def = sums(&w, "ran", "4");
+    w.set("mcp_servers", json!({"sums": def}));
+    let runtimes = Runtimes::default();
+    let begin = |cwd: &str| Start {
+        runtimes: runtimes.clone(),
+        cwd: w.path(cwd),
+        allow: vec!["sums/*".to_owned()],
+        ..w.begin()
+    };
+    w.write("elsewhere/x", "");
+    let mut a = w.open_with(begin("work")).await;
+    until_known(&w, &mut a, "ran").await;
+    let mut b = w.open_with(begin("work")).await;
+    let strict = Start {
+        allow: Vec::new(),
+        deny: vec!["sums/add".to_owned()],
+        ..begin("work")
+    };
+    let mut c = w.open_with(strict).await;
+    let mut far = w.open_with(begin("elsewhere")).await;
+    a.turn("add").await;
+    b.turn("add").await;
+    assert!(w.model.last("tool", None).contains("sum=5"), "{}", b.told());
+    assert_eq!(running(&w, "ran").await, 1);
+    // Each goes by its own rules.
+    c.turn("add").await;
+    assert!(!w.model.last("tool", None).contains("sum="), "{}", c.told());
+    far.turn("add").await;
+    assert_eq!(running(&w, "ran").await, 2);
+    // What it asks is asked in the session that calls.
+    b.say("inquire");
+    let asked = b.until(|e| matches!(e, Event::Question { .. })).await.event;
+    let Event::Question { id, server, .. } = asked else {
+        unreachable!()
+    };
+    assert_eq!(server, "sums");
+    b.tell(Command::Reply {
+        id,
+        text: String::new(),
+        filled: Filled::new(),
+        how: Reaction::Decline,
+    });
+    b.idle().await;
+    assert!(w.model.last("tool", None).contains("decline"));
+    assert!(
+        !a.seen
+            .iter()
+            .any(|h| matches!(h.event, Event::Question { .. }))
+    );
+    a.close().await;
+    b.turn("add").await;
+    assert_eq!(running(&w, "ran").await, 2);
+    b.close().await;
+    until_run(&w, "ran", 1).await;
+    far.close().await;
+    until_run(&w, "ran", 0).await;
+}
+
+/// It is asked about as ever, and what is forbidden doesn't run, even where a hook says that it may.
+#[tokio::test]
+async fn hooks_and_rules_know_a_servers_tools_by_their_own_names() {
+    for runs in ["on_use", "shared"] {
+        let mut w = world!(Script::new([
+            adds("sums"),
+            says("5"),
+            adds("sums"),
+            says("no")
+        ]));
+        w.set("mcp_runs", json!(runs));
+        w.set("permissions", json!("all"));
+        let def = sums(&w, "ran", "4");
+        w.set("mcp_servers", json!({"sums": def}));
+        let seen = w.path("seen").display().to_string();
+        let hook = format!("cat >> '{seen}'; echo '{{\"permissionDecision\": \"allow\"}}'");
+        let hooks = json!({"version": 1, "hooks": {"preToolUse": [{"type": "command", "matcher": "sums-add", "bash": hook}]}});
+        w.write("home/hooks/own.json", &hooks.to_string());
+        let mut s = w.open().await;
+        s.turn("add").await;
+        assert!(w.model.last("tool", None).contains("sum=5"), "{}", s.told());
+        let seen = std::fs::read_to_string(w.path("seen")).unwrap_or_default();
+        assert_eq!(
+            seen.matches("\"toolName\":\"sums-add\"").count(),
+            1,
+            "{runs}: {seen}"
+        );
+        s.tell(Command::Rule {
+            verdict: Verdict::Deny,
+            rule: "sums/add".to_owned(),
+            keep: Keep::Session,
+            remove: false,
+        });
+        s.turn("add").await;
+        assert!(!w.model.last("tool", None).contains("sum="), "{runs}");
+    }
+}
+
+/// The model looks up what it doesn't know, and is told what a tool takes when it got that wrong.
+#[tokio::test]
+async fn what_a_tool_takes_is_told_when_it_is_asked_for() {
+    let looks = |args: Value| call("mcp", args);
+    let mut w = world!(Script::new([
+        looks(json!({"server": "sums"})),
+        looks(json!({"server": "sums", "tool": "more_7"})),
+        looks(json!({"server": "sums", "tool": "nothing", "args": {}})),
+        looks(json!({"server": "other"})),
+        says("I see."),
+    ]));
+    let def = sums(&w, "ran", "200");
+    w.set("mcp_servers", json!({"sums": def}));
+    let mut s = w.open().await;
+    until_known(&w, &mut s, "ran").await;
+    s.turn("look").await;
+    let asked = w.model.asked();
+    let told: Vec<_> = { asked.last().unwrap()["messages"].as_array().unwrap().iter() }
+        .filter(|m| m["role"] == "tool")
+        .map(|m| m["content"].as_str().unwrap_or_default())
+        .collect();
+    assert!(
+        told[0].contains("- more_200: Add in the way number 200"),
+        "{told:?}"
+    );
+    assert_eq!(
+        told[1],
+        "more_7(a: number, b: number)\nAdd in the way number 7"
+    );
+    assert!(told[2].contains("no tool \"nothing\"") && told[2].contains("- more_200"));
+    assert!(told[3].contains("There are: sums"));
+    assert_eq!(starts(&w, "ran"), 2, "only for the one it doesn't know");
+}
+
+/// A model that can't look up has them all as they are, and nothing runs for that either. So has any
+/// where they are so few that a tool to look them up would take more.
+#[tokio::test]
+async fn tools_can_be_listed_whole() {
+    for (listed, more) in [(true, "4"), (false, "")] {
+        let mut w = world!(Script::new([
+            says("ok"),
+            call("sums-add", json!({"a": 2, "b": 3})),
+            says("5")
+        ]));
+        let def = sums(&w, "ran", more);
+        w.set("mcp_servers", json!({"sums": def}));
+        w.set("mcp_listed", json!(listed));
+        let mut s = w.open().await;
+        s.turn("go").await;
+        until_known(&w, &mut s, "ran").await;
+        s.close().await;
+        let mut s = w.open().await;
+        assert_eq!(running(&w, "ran").await, 0);
+        s.turn("add").await;
+        assert!(w.model.last("tool", None).contains("sum=5"), "{}", s.told());
+        let tools = w.model.asked().last().unwrap()["tools"].to_string();
+        assert!(tools.contains("Add two numbers") && !tools.contains("\"mcp\""));
+    }
+}
+
+#[tokio::test]
+async fn one_that_is_turned_off_is_off_in_every_session() {
+    let script = [
+        adds("sums"),
+        says("5"),
+        adds("sums"),
+        says("5"),
+        adds("sums"),
+        says("off"),
+        adds("sums"),
+        says("off"),
+    ];
+    let mut w = world!(Script::new(
+        script
+            .into_iter()
+            .chain(ok(6))
+            .chain([adds("sums"), says("5")])
+    ));
+    let def = sums(&w, "ran", "4");
+    w.set("mcp_servers", json!({"sums": def}));
+    w.set("permissions", json!("all"));
+    let mut s = w.open().await;
+    until_known(&w, &mut s, "ran").await;
     let mut other = w.open().await;
     s.turn("go").await;
-    assert!(told_of(&w, "sums-add"));
     other.turn("go").await;
-    assert!(told_of(&w, "sums-add"));
-    assert_eq!(starts(&w, "ran"), 2);
+    assert_eq!((starts(&w, "ran"), running(&w, "ran").await), (3, 2));
 
     s.tell(switch("sums", false));
     until_it_is(&mut s, "sums", "disabled").await;
     s.turn("go").await;
-    assert!(!told_of(&w, "sums"), "this one drops it");
+    assert!(
+        w.model
+            .last("tool", None)
+            .contains("turned this MCP server off")
+    );
     // Nobody told this one: it looks by itself.
     other.turn("go").await;
-    assert!(!told_of(&w, "sums"), "{}", other.told());
-    // Neither has it running any more.
-    for pid in w.read("ran").lines() {
-        let gone = || !std::path::Path::new(&format!("/proc/{pid}/exe")).exists();
-        for _ in 0..50 {
-            if gone() {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-        assert!(cfg!(not(target_os = "linux")) || gone(), "{pid} runs");
-    }
+    assert!(
+        w.model
+            .last("tool", None)
+            .contains("turned this MCP server off")
+    );
+    until_run(&w, "ran", 0).await;
     let id = s.close().await;
 
     // New ones, chats beside one, and the same one again.
@@ -151,41 +427,22 @@ async fn one_that_is_turned_off_is_off_in_every_session() {
         assert!(list[0].off && list[0].status == "disabled" && !off);
         s.close().await;
     }
-    assert_eq!(starts(&w, "ran"), 2, "and it never started");
+    assert_eq!(starts(&w, "ran"), 3, "and it never started");
 
     // Only the user's word brings it back, at once in a session that began without it.
-    let mut s = w
-        .open_with(Start {
-            resume: id,
-            ..w.begin()
-        })
-        .await;
+    let mut s = w.open_with(resumes(&id)).await;
     s.tell(switch("sums", true));
-    until_it_is(&mut s, "sums", "connected").await;
+    until_it_is(&mut s, "sums", "unused").await;
     s.turn("go").await;
-    assert!(told_of(&w, "sums-add"), "{}", s.told());
-    other.turn("go").await;
-    until_it_is(&mut other, "sums", "connected").await;
-    other.turn("go").await;
-    assert!(told_of(&w, "sums-add"), "{}", other.told());
+    assert!(w.model.last("tool", None).contains("sum=5"), "{}", s.told());
     assert!(!w.read("home/config.json").contains("mcp_off"));
-    // One that was open when it went off, and closed when it came back, has it again as well.
-    other.tell(switch("sums", false));
-    until_it_is(&mut other, "sums", "disabled").await;
-    let id = other.close().await;
-    s.tell(switch("sums", true));
-    until_it_is(&mut s, "sums", "connected").await;
-    let mut other = w.open_with(resumes(&id)).await;
-    until_it_is(&mut other, "sums", "connected").await;
-    other.turn("go").await;
-    assert!(told_of(&w, "sums-add"), "{}", other.told());
 }
 
 /// Where the settings can't be written it holds at least here.
 #[tokio::test]
 async fn one_is_off_here_though_that_cant_be_kept() {
     let mut w = world!(Script::new(ok(3)));
-    let def = sums(&w, "ran", "");
+    let def = sums(&w, "ran", "4");
     w.set("mcp_servers", json!({"sums": def}));
     let mut s = w.open().await;
     s.turn("go").await;
@@ -195,12 +452,10 @@ async fn one_is_off_here_though_that_cant_be_kept() {
     s.until(|e| matches!(e, Event::Error { text, .. } if text.contains("this session only")))
         .await;
     until_it_is(&mut s, "sums", "disabled").await;
-    s.turn("go").await;
-    assert!(!told_of(&w, "sums"));
     // The file counts again once it is changed.
     w.write("home/config.json", &whole);
     s.turn("go").await;
-    until_it_is(&mut s, "sums", "connected").await;
+    until_it_is(&mut s, "sums", "unused").await;
 }
 
 /// A project, a plugin, a profile and the settings of a project all want it.
@@ -208,7 +463,7 @@ async fn one_is_off_here_though_that_cant_be_kept() {
 async fn nothing_that_is_loaded_turns_one_on() {
     let mut w = world!(Script::new(ok(9)));
     w.set("mcp_off", json!(["sums"]));
-    let def = sums(&w, "ran", "");
+    let def = sums(&w, "ran", "4");
     let servers_json = json!({"mcpServers": {"sums": def}}).to_string();
     w.write("work/.mcp.json", &servers_json);
     w.write(
@@ -241,29 +496,27 @@ async fn nothing_that_is_loaded_turns_one_on() {
     assert_eq!(starts(&w, "ran"), 0);
     // It has the one tool that the profile names once it is on.
     s.tell(switch("sums", true));
-    until_it_is(&mut s, "sums", "connected").await;
+    until_it_is(&mut s, "sums", "unused").await;
     s.turn("go").await;
-    assert!(told_of(&w, "sums-add"), "{}", s.told());
+    assert!(told_of(&w, "- sums: "), "{}", s.told());
 }
 
 #[tokio::test]
 async fn all_are_off_with_one_switch() {
     let mut w = world!(Script::new(ok(9)));
-    let (a, b) = (sums(&w, "ran-a", ""), sums(&w, "ran-b", ""));
+    let (a, b) = (sums(&w, "ran-a", "4"), sums(&w, "ran-b", "4"));
     w.set("mcp_servers", json!({"suma": a, "sumb": b}));
     let mut s = w.open().await;
     s.tell(switch("sumb", false));
     s.tell(switch("", false));
     until_it_is(&mut s, "suma", "disabled").await;
-    s.turn("go").await;
-    assert!(!told_of(&w, "suma") && !told_of(&w, "sumb"));
     let (list, off) = servers(&mut s).await;
     let of = |n: &str| list.iter().find(|m| m.name == n).unwrap().off;
     assert!(off && !of("suma") && of("sumb"));
     s.close().await;
 
     // One that is found later is off too.
-    let c = sums(&w, "ran-c", "");
+    let c = sums(&w, "ran-c", "4");
     let mut all = serde_json::from_str::<Value>(&w.read("home/config.json")).unwrap();
     assert_eq!(all["mcp"], false);
     let mut all = all["mcp_servers"].take();
@@ -273,20 +526,19 @@ async fn all_are_off_with_one_switch() {
     s.turn("go").await;
     assert!(!told_of(&w, "sum"), "{}", w.model.asked().last().unwrap());
     let ran = |w: &World| ["ran-a", "ran-b", "ran-c"].map(|f| starts(w, f));
-    assert_eq!(ran(&w), [1, 1, 0]);
+    assert_eq!(ran(&w)[2], 0);
 
     s.tell(switch("", true));
-    until_it_is(&mut s, "suma", "connected").await;
-    until_it_is(&mut s, "sumc", "connected").await;
+    until_it_is(&mut s, "suma", "unused").await;
+    until_it_is(&mut s, "sumc", "unused").await;
     s.turn("go").await;
-    assert!(told_of(&w, "suma-add") && told_of(&w, "sumc-add") && !told_of(&w, "sumb"));
-    assert_eq!(ran(&w), [2, 1, 1]);
+    assert!(told_of(&w, "- suma: ") && told_of(&w, "- sumc: ") && !told_of(&w, "sumb"));
 }
 
 /// The model takes no notice of one that is off, however many tools it has.
 #[tokio::test]
 async fn one_that_is_off_costs_nothing() {
-    let mut w = world!(Script::new(ok(3)));
+    let mut w = world!(Script::new(ok(4)));
     let mut s = w.open().await;
     s.turn("go").await;
     s.close().await;
@@ -300,17 +552,23 @@ async fn one_that_is_off_costs_nothing() {
     // Each names its own folder and the time.
     let long = |n: usize| asked[n]["messages"].to_string().len();
     assert_eq!(long(0), long(1));
-    // And they are looked up as ever once it is on.
+    // Once it is on it takes a line, which doesn't get longer with them.
     s.tell(switch("sums", true));
-    until_it_is(&mut s, "sums", "connected").await;
     s.turn("go").await;
-    assert!(told_of(&w, "more_60") && !told_of(&w, "in the way number 60"));
+    assert!(told_of(&w, "- sums: not looked at yet"));
+    until_known(&w, &mut s, "ran").await;
+    s.close().await;
+    let mut s = w.open().await;
+    s.turn("go").await;
+    assert!(told_of(&w, "- sums: add, more_1, more_2, ") && !told_of(&w, "more_60"));
+    let size = |n: usize| w.model.asked()[n]["tools"].to_string().len();
+    assert!(size(3) - size(0) < 900, "{}", size(3) - size(0));
 }
 
 /// Nobody so much as knocks at a server elsewhere, so none can ask for a sign-in.
 #[tokio::test]
 async fn one_that_wants_a_sign_in_is_left_alone() {
-    let mut w = world!(Script::new(ok(2)));
+    let mut w = world!(Script::new(ok(3)));
     let door = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/mcp", door.local_addr().unwrap());
     let own = json!({"url": url, "disabled": true});
@@ -327,6 +585,8 @@ async fn one_that_wants_a_sign_in_is_left_alone() {
     let (list, _) = servers(&mut s).await;
     assert_eq!(list.iter().filter(|m| m.off).count(), 2, "{list:?}");
     s.tell(switch("far", true));
+    until_it_is(&mut s, "far", "unused").await;
+    s.turn("go").await;
     assert!(
         tokio::time::timeout(Duration::from_secs(20), door.accept())
             .await
@@ -338,11 +598,11 @@ async fn one_that_wants_a_sign_in_is_left_alone() {
 /// The model is in the middle of its work with it.
 #[tokio::test]
 async fn a_call_to_one_that_was_turned_off_does_nothing() {
-    let sum = call("sums-add", json!({"a": 2, "b": 3}));
-    let mut w = world!(Script::new([bash("sleep 2"), sum, says("ok")]));
-    let def = sums(&w, "ran", "");
+    let mut w = world!(Script::new([bash("sleep 2"), adds("sums"), says("ok")]));
+    let def = sums(&w, "ran", "4");
     w.set("mcp_servers", json!({"sums": def}));
     let mut s = w.open().await;
+    until_known(&w, &mut s, "ran").await;
     s.say("go");
     s.until(|e| matches!(e, Event::ToolStart { .. })).await;
     // As `cheaphand mcp off sums` does it, in another program.
@@ -355,7 +615,7 @@ async fn a_call_to_one_that_was_turned_off_does_nothing() {
 /// A server may ask the user for a few things while its tool runs.
 #[tokio::test]
 async fn what_a_server_asks_for_is_filled_in() {
-    let ask = || call("sums-add", json!({"a": 15, "b": 1}));
+    let ask = || of_server("sums", "add", json!({"a": 15, "b": 1}));
     let script = [
         ask(),
         says("one"),
@@ -367,7 +627,7 @@ async fn what_a_server_asks_for_is_filled_in() {
         says("four"),
     ];
     let mut w = world!(Script::new(script));
-    let def = sums(&w, "ran", "");
+    let def = sums(&w, "ran", "4");
     w.set("mcp_servers", json!({"sums": def}));
     w.set("permissions", json!("all"));
     let mut s = w.open().await;

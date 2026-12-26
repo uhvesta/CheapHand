@@ -128,7 +128,8 @@ pub struct TaskInfo {
 #[serde(default)]
 pub struct McpServer {
     pub name: String,
-    /// `connected`, `failed`, `needs-auth`, `pending` or `disabled`.
+    /// `unused` until a tool of it is called, then `pending`, `connected`, `failed` or
+    /// `needs-auth`; `disabled` while it is off.
     pub status: String,
     pub error: String,
     pub tools: Vec<String>,

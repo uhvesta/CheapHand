@@ -1,0 +1,201 @@
+//! What the model wants of MCP servers.
+
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use cheaphand_protocol::Event;
+use tokio::time::sleep;
+
+use super::{Engine, Inbox};
+use crate::core::Outgoing;
+use crate::json::Json;
+use crate::mcp::{Runs, ServersOff};
+use crate::runtime::{SessionSetup, served_result, tool_result};
+use crate::served::{RUNTIMES_OWN, Served, Wish, runtimes_own};
+use crate::serving::{Given, Home, News, Serving, keep_tools};
+use crate::toolset::Toolset;
+
+/// How long a call of a server's tool may go on once its turn was stopped, before the user hears.
+const LATE: Duration = Duration::from_secs(2);
+
+/// A call that runs.
+pub(super) struct Serve {
+    who: String,
+    /// The server and its tool.
+    label: String,
+    /// Nobody waits for it any more.
+    left: bool,
+}
+
+impl Engine {
+    /// Has the servers of session `who` at hand from now on, which is being opened. They hear nothing of
+    /// it when it is opened again.
+    pub(super) fn has_servers(&mut self, who: &str, servers: &[Arc<Served>], setup: &SessionSetup) {
+        if servers.is_empty() || self.serving.contains_key(who) {
+            return;
+        }
+        let home = Home {
+            runtimes: self.runtimes.clone(),
+            needs: self.needs.clone(),
+            setup: SessionSetup {
+                system: "You say nothing.".to_owned(),
+                tools: Toolset::default(),
+                serves: true,
+                compact: None,
+                // Which of the others are off can change, and is minded here.
+                mcp_off: { setup.mcp_off.iter() }
+                    .filter(|n| *n == RUNTIMES_OWN)
+                    .cloned()
+                    .collect(),
+                ..setup.clone()
+            },
+        };
+        let (inbox, to) = (self.inbox.clone(), who.to_owned());
+        let tell = Arc::new(move |news| {
+            let who = to.clone();
+            let _ = inbox.send(Inbox::Server { who, news });
+        });
+        let new = Serving::new(who, servers, home, tell, self.wanted.clone());
+        self.serving.insert(who.to_owned(), Arc::new(new));
+    }
+
+    /// The session is open: those begin that run from its beginning on, and one that never ran shows
+    /// what it has.
+    pub(super) fn begin_servers(&mut self, who: &str) {
+        let (Some(all), Some(core)) = (self.serving.get(who).cloned(), self.core_of(who)) else {
+            return;
+        };
+        let off = core.servers.off.clone();
+        for s in all.servers() {
+            if s.runs == Runs::Session && !off.has(&s.name) {
+                let all = all.clone();
+                tokio::spawn(async move { all.begin(&s.name).await });
+            }
+        }
+        tokio::spawn(all.look(move |name| off.has(name)));
+    }
+
+    pub(super) fn serve(&mut self, who: &str, call: String, w: Wish) {
+        let all = self.serving.get(who).cloned();
+        let forbids = self.core_of(who).and_then(|c| c.forbids_served(&w));
+        let label = format!("{}/{}", w.server, w.tool);
+        let serve = Serve {
+            who: who.to_owned(),
+            label,
+            left: false,
+        };
+        self.serves.insert(call.clone(), serve);
+        let (inbox, who) = (self.inbox.clone(), who.to_owned());
+        tokio::spawn(async move {
+            let r = match (all, forbids) {
+                (_, Some(why)) => Err(why),
+                (None, _) => Err("There are no MCP servers here.".to_owned()),
+                (Some(all), _) => Ok(match &w.args {
+                    None => all.told(&w.server, &w.tool).await,
+                    Some(args) => all.call(&w.server, &w.tool, args, &call).await,
+                }),
+            };
+            let _ = inbox.send(Inbox::Served { who, call, r });
+        });
+    }
+
+    pub(super) fn was_served(&mut self, who: &str, call: String, r: Result<Given, String>) {
+        // Or its turn was stopped meanwhile.
+        if self.serves.remove(&call).is_none_or(|s| s.left) {
+            return;
+        }
+        let result = match r {
+            Ok(g) => served_result(g),
+            Err(why) => tool_result(&why, false, Path::new("")),
+        };
+        self.tools.answer(who, call, result);
+    }
+
+    /// Nobody waits any more for what the servers of `who` do.
+    pub(super) fn leave_served(&mut self, who: &str) {
+        let waits = |s: &Serve| s.who == who && !s.left;
+        if let Some(all) = self.serving.get(who).cloned()
+            && self.serves.values().any(waits)
+        {
+            tokio::spawn(async move { all.call_off().await });
+        }
+        for (call, s) in self.serves.iter_mut().filter(|(_, s)| s.who == who) {
+            if !std::mem::replace(&mut s.left, true) {
+                let (inbox, call) = (self.inbox.clone(), call.clone());
+                tokio::spawn(async move {
+                    sleep(LATE).await;
+                    let _ = inbox.send(Inbox::Serves { call });
+                });
+            }
+        }
+    }
+
+    pub(super) fn still_serves(&self, call: &str) {
+        if let Some(s) = self.serves.get(call) {
+            let (name, server) = (&s.label, s.label.split('/').next().unwrap_or_default());
+            self.tell(Event::Note {
+                text: format!(
+                    "{name} can't be called off while other sessions use {server}, so it goes on there until it is done."
+                ),
+            });
+        }
+    }
+
+    pub(super) async fn server_news(&mut self, who: &str, news: News) {
+        match news {
+            News::Is(is) => self.with(who, |c, _, fx| c.server_is(&is, fx)).await,
+            News::Has(name, tools) => {
+                self.with(who, |c, _, _| c.server_has(&name, tools)).await;
+            }
+            News::Event(event) => {
+                let who = who.to_owned();
+                let _ = self.inbox.send(Inbox::Event { who, event });
+            }
+        }
+    }
+
+    /// These are off from now on, and no others.
+    pub(super) fn servers_are_off(&mut self, off: ServersOff) {
+        self.core.turn_off(off);
+        for all in self.serving.values() {
+            let (all, off) = (all.clone(), self.core.servers.off.clone());
+            tokio::spawn(async move { all.turn_off(|name| off.has(name)).await });
+        }
+    }
+
+    /// A turn is about to begin. Where a server was turned on that the model has no tool for, the
+    /// session leaves the runtime, and is opened anew with one for the first message of the turn.
+    pub(super) async fn offer_again(&mut self) {
+        if self.core.lacks_a_server() && self.rests.asked == 0 && self.has_idle_subs() {
+            self.leave_runtime().await;
+            self.core.tools.offers_anew();
+        }
+    }
+
+    /// Signs in to a server, which runs in a session of its own.
+    pub(super) fn login_to(&mut self, who: &str, c: Outgoing) {
+        let all = self.serving.get(who).cloned();
+        let (inbox, who) = (self.inbox.clone(), who.to_owned());
+        tokio::spawn(async move {
+            let result = match all {
+                Some(all) => all.login(c.params.text("serverName")).await,
+                None => Err("There are no MCP servers here.".to_owned()),
+            };
+            let _ = inbox.send(Inbox::Reply {
+                who,
+                ask: c.ask,
+                result,
+                whole: false,
+            });
+        });
+    }
+
+    /// The runtime has brought its own server. The sessions after this one can use that.
+    pub(super) fn has_runtimes_own(&self, who: &str) {
+        if let Some(client) = self.client() {
+            let (who, s) = (who.to_owned(), runtimes_own(&self.c.home));
+            tokio::spawn(async move { keep_tools(client, who, &s).await });
+        }
+    }
+}

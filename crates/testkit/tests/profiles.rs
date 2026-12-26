@@ -2,7 +2,7 @@
 
 use cheaphand_core::{Start, start};
 use cheaphand_protocol::{Command, Decision, Event, Keep};
-use cheaphand_testkit::{Script, Session, World, bash, call, says};
+use cheaphand_testkit::{Script, Session, World, bash, call, of_server, says};
 use serde_json::{Value, json};
 
 macro_rules! world {
@@ -195,7 +195,7 @@ async fn a_profile_and_a_tool_of_ones_own() {
         "greet",
         json!({"name": "$(touch hacked) \"x\"", "often": 2}),
     );
-    let sum = call("sums-add", json!({"a": 2, "b": 3}));
+    let sum = of_server("sums", "add", json!({"a": 2, "b": 3}));
     let mut w = world!(Script::new([greet, sum, says("ok")]));
     w.set("permissions", json!("ask"));
     w.set(
@@ -241,7 +241,7 @@ async fn a_profile_and_a_tool_of_ones_own() {
         ("greet", "sums/add")
     );
     assert!(asked[0].1.contains("runs: echo"), "{}", asked[0].1);
-    assert_eq!(tools(&w, 0), ["sums-add", "bash", "greet"]);
+    assert_eq!(tools(&w, 0), ["bash", "greet", "mcp"]);
     let system = w.model.last("system", Some(0));
     assert!(
         system.starts_with("You ship things. You have:\n- bash: ")

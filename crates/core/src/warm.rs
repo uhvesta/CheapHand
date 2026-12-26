@@ -431,17 +431,6 @@ pub(crate) async fn read_again(
     mut setup: SessionSetup,
     env: Env,
 ) -> Result<Value, String> {
-    if !setup.mcp.is_empty() {
-        // Its servers aren't started a second time, only their tools are named.
-        let r = client
-            .call(
-                "session.tools.getCurrentMetadata",
-                Some(json!({"sessionId": of})),
-            )
-            .await
-            .map_err(|e| plain(&e))?;
-        setup.stands_in(r.list("tools").to_vec());
-    }
     let copy = client
         .call(
             "sessions.fork",

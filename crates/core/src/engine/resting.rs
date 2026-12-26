@@ -8,19 +8,15 @@ use std::time::Duration;
 use cheaphand_protocol::{Event, Way};
 use copilot_sdk::Client;
 use copilot_sdk::session::Session;
-use copilot_sdk::types::SessionEvent;
 use tokio::time::{Instant, timeout_at};
 
 use super::{Engine, Inbox, give_back_soon};
 use crate::core::{BY_RUNTIME, Outgoing};
 use crate::elsewhere::kept_in;
-use crate::json::Json;
 use crate::runtime::{CantOpen, RuntimeError};
 use crate::runtimes::Lease;
 use crate::store::room_in;
 
-/// How much longer one stays whose MCP servers run: they end with it, and take a while to start.
-const WITH_SERVERS: u32 = 10;
 /// How long the runtime may take to write what it has of the sessions.
 const GOODBYE: Duration = Duration::from_secs(3);
 
@@ -39,8 +35,7 @@ pub(super) struct Rests {
     calls: Vec<(String, Outgoing)>,
     /// How many calls have no answer yet.
     pub asked: usize,
-    /// It holds something that would be lost: what an MCP server keeps in memory once it was used, or
-    /// a sign-in that was made for this session.
+    /// It holds something that would be lost: a sign-in that was made for this session.
     holds: bool,
 }
 
@@ -84,15 +79,14 @@ impl Rests {
         }
     }
 
-    /// Whether the core is to hear of this. Of what the runtime tells as it opens a session again,
-    /// only how the MCP servers are is news.
-    pub fn minds(&mut self, who: &str, e: &SessionEvent) -> bool {
-        self.holds |=
-            e.event_type == "tool.execution_start" && !e.data.text("mcpServerName").is_empty();
-        !self.away.contains(who) || e.event_type.starts_with("session.mcp_server")
+    /// Whether the core is to hear of this. What the runtime tells as it opens a session again is no
+    /// news, but what a call to an MCP server is about comes from elsewhere.
+    pub fn minds(&self, who: &str) -> bool {
+        !self.away.contains(who)
     }
 
-    pub fn signed_in(&mut self) {
+    /// From now on it would lose something.
+    pub fn holds(&mut self) {
         self.holds = true;
     }
 }
@@ -105,12 +99,6 @@ impl Engine {
     /// When it is time to look whether it can rest.
     pub(super) fn rests_at(&self) -> Option<Instant> {
         let after = self.rests.after.filter(|_| self.runtime.is_some())?;
-        let after = after
-            * if self.core.servers.any_on() {
-                WITH_SERVERS
-            } else {
-                1
-            };
         Some(self.rests.since? + after)
     }
 
@@ -121,8 +109,11 @@ impl Engine {
             && !self.rests.placing
             && self.rests.waking.is_empty()
             && self.core.is_idle()
-            && self.waiting_subs.is_empty()
-            && self.subs.iter().all(|s| !s.works() && s.core.is_idle())
+            && self.has_idle_subs()
+    }
+
+    pub(super) fn has_idle_subs(&self) -> bool {
+        self.waiting_subs.is_empty() && self.subs.iter().all(|s| !s.works() && s.core.is_idle())
     }
 
     /// It is on no runtime, and isn't being opened again.
@@ -238,6 +229,7 @@ impl Engine {
             Ok(s) => {
                 self.sessions.insert(who.clone(), s);
                 self.with(&who, |c, _, fx| c.name_again(fx)).await;
+                self.begin_servers(&who);
                 for (who, c) in theirs {
                     if let Some(client) = self.client() {
                         self.call_now(client, &who, c).await;
@@ -300,6 +292,7 @@ impl Engine {
             self.tools.clear(&who);
             self.permits.clear(&who);
             self.forms.clear(&who);
+            self.leave_served(&who);
             self.with(&who, |c, _, fx| c.goes_on_elsewhere(fx)).await;
         }
         true

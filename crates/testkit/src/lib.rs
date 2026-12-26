@@ -9,5 +9,5 @@ mod model;
 mod world;
 
 pub use forge::{Forge, PULL};
-pub use model::{Model, Say, Script, bash, call, says};
+pub use model::{Model, Say, Script, bash, call, of_server, says};
 pub use world::{Session, World, runtime};

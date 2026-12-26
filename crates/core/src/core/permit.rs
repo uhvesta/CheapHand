@@ -129,7 +129,8 @@ impl Core {
                     }
                 }
             }
-            Some(Doer::Agent | Doer::Ask | Doer::Progress) => {
+            // Nor does this: the server's own tool is asked about when that is called.
+            Some(Doer::Agent | Doer::Ask | Doer::Progress | Doer::Servers(_) | Doer::Served(_)) => {
                 fx.permits.push((p.id, true, String::new()));
                 return;
             }

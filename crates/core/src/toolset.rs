@@ -9,10 +9,15 @@ use crate::json::Json;
 use crate::mcp::ServersOff;
 use crate::profile::{CustomTool, Profile};
 use crate::prompt;
-use crate::text::cut;
+use crate::served::{Served, about_all};
+use crate::text::{cut, one_line};
 
 /// The tool with which the agent of a session that has an intent says how far it is.
 const PROGRESS: &str = "progress";
+/// The tool that stands for those of all MCP servers. No other can have the name.
+pub(crate) const SERVERS: &str = "mcp";
+/// What it takes in every request besides what it says of the servers, in bytes.
+const SERVERS_TAKE: usize = 120;
 
 /// Who does what the model asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,6 +29,23 @@ pub(crate) enum Doer {
     /// Whoever keeps the intents of the sessions.
     Progress,
     Custom(Arc<CustomTool>),
+    /// An MCP server, one of those that this one tool stands for: with what it says of them.
+    Servers(Arc<str>),
+    /// The same for one tool of one server, which is told as it is.
+    Served(Arc<OfServer>),
+}
+
+impl Doer {
+    /// Whether it goes to an MCP server.
+    pub fn is_served(&self) -> bool {
+        matches!(self, Self::Servers(_) | Self::Served(_))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OfServer {
+    pub server: Arc<Served>,
+    pub tool: Value,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -100,6 +122,48 @@ impl Toolset {
         self.own.push((PROGRESS.to_owned(), Doer::Progress));
     }
 
+    /// Offers the tools of these MCP servers, by one tool that stands for all of them, or each as it
+    /// is, with `listed` or where that takes no more. One that never ran has none to list. It stays like that from then on, since
+    /// all that was said comes after it, and would be read anew with it.
+    pub fn offer(&mut self, mut servers: Vec<Arc<Served>>, listed: bool) {
+        if self.own.iter().any(|(_, d)| d.is_served()) {
+            return;
+        }
+        let about = about_all(&servers);
+        let whole = |s: &Arc<Served>| s.tools().map(|t| t.to_string().len()).sum::<usize>();
+        let small = servers.iter().all(|s| s.is_known())
+            && servers.iter().map(whole).sum::<usize>() < about.len() + SERVERS_TAKE;
+        if listed || small {
+            for server in servers.extract_if(.., |s| s.is_known()) {
+                for tool in server.tools() {
+                    let name = name_of(&server.name, tool.text("name"));
+                    let (server, tool) = (server.clone(), tool.clone());
+                    self.add(&name, Doer::Served(Arc::new(OfServer { server, tool })));
+                }
+            }
+        }
+        if !servers.is_empty() {
+            // Those that are listed need no line.
+            self.add(SERVERS, Doer::Servers(about_all(&servers).into()));
+        }
+    }
+
+    /// Whether it has the tools of this server one by one.
+    pub fn lists(&self, server: &str) -> bool {
+        let is = |d: &Doer| matches!(d, Doer::Served(t) if t.server.name == server);
+        self.own.iter().any(|(_, d)| is(d))
+    }
+
+    /// They are offered anew the next time.
+    pub fn offers_anew(&mut self) {
+        self.own.retain(|(_, d)| !d.is_served());
+    }
+
+    /// Whether it gets whatever MCP server there is.
+    pub fn has_all_servers(&self) -> bool {
+        self.mcp.is_none()
+    }
+
     pub fn doer(&self, name: &str) -> Option<&Doer> {
         self.own.iter().find(|(n, _)| n == name).map(|(_, d)| d)
     }
@@ -171,6 +235,8 @@ impl Toolset {
                 (_, Doer::Bash) => "run commands, such as ls, rg, git and the tests".to_owned(),
                 (_, Doer::Agent) => "hand a separate task to a sub-agent".to_owned(),
                 (_, Doer::Ask) => "ask the user something that is theirs to decide".to_owned(),
+                (_, Doer::Servers(_)) => "use a tool of an MCP server".to_owned(),
+                (_, Doer::Served(t)) => cut(&one_line(t.tool.text("description")), 160),
                 (_, Doer::Progress) => {
                     "say how far you are with the intent, and that it is done".to_owned()
                 }
@@ -210,6 +276,18 @@ fn declare(name: &str, by: &Doer, timeout: u64) -> Tool {
     let number = |what: &str| json!({"type": "integer", "description": what});
     let (about, properties, required): (&str, Value, &[&str]) = match (name, by) {
         (_, Doer::Custom(c)) => return tool(name, &c.description, c.parameters.clone()),
+        (_, Doer::Served(t)) => {
+            let takes = match t.tool.at("inputSchema") {
+                Value::Null => json!({"type": "object", "properties": {}}),
+                takes => takes.clone(),
+            };
+            return tool(name, t.tool.text("description"), takes);
+        }
+        (_, Doer::Servers(about)) => (
+            about,
+            json!({"server": text(), "tool": text(), "args": {"type": "object"}}),
+            &[],
+        ),
         (_, Doer::Bash) => (
             prompt::BASH,
             json!({"command": text(), "timeout": number(&format!("seconds, default {timeout}")), "background": {"type": "boolean"}}),
@@ -267,6 +345,14 @@ fn declare(name: &str, by: &Doer, timeout: u64) -> Tool {
         takes["required"] = json!(required);
     }
     tool(name, about, takes)
+}
+
+/// The name of a server's tool among all others, as the runtime makes it too.
+fn name_of(server: &str, tool: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+    let all = format!("{server}-{tool}");
+    let all = all.chars().map(|c| if plain(c) { c } else { '_' });
+    all.take(64).collect()
 }
 
 fn tool(name: &str, description: &str, parameters: Value) -> Tool {

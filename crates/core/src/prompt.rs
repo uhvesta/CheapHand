@@ -14,8 +14,8 @@ use crate::kit::Kit;
 use crate::plugins::AgentKind;
 use crate::profile::{FIRST, Profile, Profiles, Told, Unpicked, load_sizes};
 use crate::skills::Skill;
-use crate::text::cut;
-use crate::toolset::Toolset;
+use crate::text::one_line;
+use crate::toolset::{Doer, Toolset};
 
 pub(crate) const BASH: &str = "Run a bash command in the working directory, in a fresh shell. After timeout seconds it is killed. With background it runs on, and you are told when it ends. A line image:PATH in the output shows you that picture.";
 
@@ -32,6 +32,9 @@ pub(crate) const READ: &str = "Read a file, or look at a picture.";
 pub(crate) const EDIT: &str = "Replace exact text in a file. Each old text has to be in the file exactly once, so take in lines around it where it isn't.";
 
 pub(crate) const WRITE: &str = "Make a file, or replace all of one.";
+
+/// How the tools of MCP servers are named among what the model has in every request.
+pub(crate) const OF_SERVERS: &str = "the tools of MCP servers";
 
 /// What a sub-agent is told after the text of its profile.
 const CHILD: &str = "You are a sub-agent. The message you get is your whole task, and your last reply is all that goes back to the agent that gave it to you.";
@@ -56,11 +59,68 @@ impl Facts {
 /// How much of each description is told when there are many, so that a list of them stays short.
 /// What is cut off is in the file that the line names.
 fn width<'a>(all: impl Iterator<Item = &'a str>) -> usize {
-    /// About a thousand tokens.
-    const LIST: usize = 4000;
+    /// About four hundred tokens.
+    const LIST: usize = 1600;
     let all: Vec<_> = all.map(str::len).collect();
     let fits = |w: &usize| all.iter().map(|l| l.min(w)).sum::<usize>() <= LIST;
-    [400, 240, 160, 100].into_iter().find(fits).unwrap_or(60)
+    [240, 160, 100, 60].into_iter().find(fits).unwrap_or(40)
+}
+
+/// How descriptions begin before they say anything.
+const OPENERS: [&str; 26] = [
+    "use this skill",
+    "this skill should be used",
+    "this skill is for",
+    "this skill",
+    "use this",
+    "use it",
+    "use",
+    "should be used",
+    "whenever",
+    "when",
+    "if",
+    "the user",
+    "someone",
+    "you",
+    "wants",
+    "want",
+    "needs",
+    "need",
+    "asks",
+    "ask",
+    "you to",
+    "to",
+    "for",
+    "is asked",
+    "are asked",
+    "proactively",
+];
+
+/// What a description says in so many characters: without the words that most begin with, and up to
+/// the end of a word.
+fn gist(description: &str, most: usize) -> String {
+    let whole = one_line(description);
+    if whole.chars().count() <= most {
+        return whole;
+    }
+    let mut rest = whole.as_str();
+    while let Some(next) = OPENERS.iter().find_map(|o| {
+        let head = rest.get(..o.len())?;
+        let after = rest[o.len()..].trim_start_matches([',', ':']);
+        (head.eq_ignore_ascii_case(o)).then(|| after.strip_prefix(' '))?
+    }) {
+        rest = next;
+    }
+    let mut letters = rest.chars();
+    let first = letters.next().into_iter().flat_map(char::to_uppercase);
+    let rest: String = first.chain(letters).collect();
+    let Some((end, _)) = rest.char_indices().nth(most) else {
+        return rest;
+    };
+    let whole = rest[end..].starts_with(' ');
+    let words = rest[..end].rfind(' ').filter(|_| !whole).unwrap_or(end);
+    let kept = rest[..words].trim_end_matches([',', ';', ':', '.', '-', ' ']);
+    format!("{kept}…")
 }
 
 /// What is added to the prompt of a sub-agent: that it is one, and its kind's instructions.
@@ -158,7 +218,7 @@ impl Prompts {
                 skills.push_str(&format!(
                     "\n- {}: {} ({}",
                     s.name,
-                    cut(&s.description, most),
+                    gist(&s.description, most),
                     s.path.display()
                 ));
                 for (name, at) in &s.knows {
@@ -172,7 +232,7 @@ impl Prompts {
                     folder.display()
                 ));
                 for s in all {
-                    skills.push_str(&format!("\n- {}: {}", s.name, cut(&s.description, most)));
+                    skills.push_str(&format!("\n- {}: {}", s.name, gist(&s.description, most)));
                     let name = s
                         .path
                         .parent()
@@ -189,7 +249,7 @@ impl Prompts {
             agents.push_str("\n\nNamed sub-agents, for the agent tool:");
             let most = width(k.agents.iter().map(|a| a.description.as_str()));
             for a in &k.agents {
-                agents.push_str(&format!("\n- {}: {}", a.name, cut(&a.description, most)));
+                agents.push_str(&format!("\n- {}: {}", a.name, gist(&a.description, most)));
             }
         }
         let found = find_instructions(c, p);
@@ -282,11 +342,17 @@ impl Prompts {
     ) -> Vec<(String, u64)> {
         let pieces = self.pieces(p, tools, own).into_iter();
         let mut out: Vec<_> = pieces.map(|(name, t)| (name, tokens_of(&t))).collect();
+        let mut served = 0;
         for t in tools.declared(timeout) {
             let schema = serde_json::to_string(&t.parameters).unwrap_or_default();
             let size = tokens_of(&(t.name.clone() + &t.description + &schema));
-            out.push((format!("the tool {}", t.name), size));
+            if tools.doer(&t.name).is_some_and(Doer::is_served) {
+                served += size;
+            } else {
+                out.push((format!("the tool {}", t.name), size));
+            }
         }
+        out.push((OF_SERVERS.to_owned(), served));
         out
     }
 }
@@ -294,6 +360,22 @@ impl Prompts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_list_says_of_each_what_it_is_for() {
+        let long = "Use this skill whenever the user wants to make a database migration. It covers finding the right files, the conventions of the team and the checks.";
+        assert_eq!(gist(long, 400), long);
+        assert_eq!(
+            gist(long, 61),
+            "Make a database migration. It covers finding the right files…"
+        );
+        assert_eq!(gist(long, 27), "Make a database migration…");
+        assert_eq!(gist("Useful for all, whatever it is", 12), "Useful for…");
+        assert_eq!(gist("Use when", 3), "Use…");
+        assert_eq!(gist("äöüäöüäöü", 4), "Äöüä…");
+        let widths = [3, 8, 20, 90].map(|n| width(std::iter::repeat_n(long, n)));
+        assert_eq!(widths, [240, 160, 60, 40]);
+    }
 
     #[test]
     fn what_a_session_has_of_its_own_stands_in_its_place() {

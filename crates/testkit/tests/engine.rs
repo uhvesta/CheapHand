@@ -7,7 +7,7 @@ use cheaphand_core::{HANDED, Start, Want, Word, list_sessions, load_session};
 use cheaphand_protocol::{
     AgentMode, Command, Decision, Event, GoalState, IntentTo, Keep, Permissions, Tally,
 };
-use cheaphand_testkit::{Say, Script, World, bash, call, says};
+use cheaphand_testkit::{Say, Script, World, bash, call, of_server, says};
 use serde_json::{Value, json};
 
 macro_rules! world {
@@ -1302,7 +1302,7 @@ async fn a_long_turn_is_summarized_on_the_way() {
 
 #[tokio::test]
 async fn an_mcp_server_offers_its_tools() {
-    let sum = call("sums-add", json!({"a": 2, "b": 3}));
+    let sum = of_server("sums", "add", json!({"a": 2, "b": 3}));
     let mut w = world!(Script::new([sum.clone(), says("5"), sum, says("5")]));
     w.set("permissions", json!("ask"));
     w.set(
@@ -1342,45 +1342,6 @@ async fn an_mcp_server_offers_its_tools() {
         "{}",
         s.told()
     );
-}
-
-/// The tools of an MCP server with many of them come by their names, until they are looked up.
-#[tokio::test]
-async fn many_mcp_tools_are_looked_up_when_they_are_needed() {
-    let find = call("tool_search_tool", json!({"query": "add two numbers"}));
-    let sum = call("sums-add", json!({"a": 2, "b": 3}));
-    let mut w = world!(Script::new([find, sum, says("5"), says("Bye.")]));
-    w.set(
-        "mcp_servers",
-        json!({"sums": {
-            "command": std::path::absolute(env!("CARGO_BIN_EXE_sums")).unwrap(),
-            "args": ["60"],
-        }}),
-    );
-    let mut s = w.open().await;
-    s.turn("add").await;
-    let tools = |n: usize| -> Vec<String> {
-        let asked = w.model.asked();
-        let list = asked[n]["tools"].as_array().unwrap().iter();
-        list.map(|t| t["function"]["name"].as_str().unwrap().to_owned())
-            .collect()
-    };
-    assert_eq!(tools(0), ["bash", "agent", "ask", "tool_search_tool"]);
-    let first = w.model.asked()[0].to_string();
-    assert!(first.contains("more_60") && !first.contains("in the way number 60"));
-    let found = tools(1);
-    assert!(found.contains(&"sums-add".to_owned()) && found.len() < 15);
-    assert!(w.model.last("tool", None).contains("sum=5"));
-    let id = s.close().await;
-    // What was looked up is still there in a session that goes on.
-    let mut s = w
-        .open_with(Start {
-            resume: id,
-            ..w.begin()
-        })
-        .await;
-    s.turn("thanks").await;
-    assert!(tools(3).contains(&"sums-add".to_owned()));
 }
 
 /// A task handed to a named sub-agent of a plugin: its command is asked about, a hook of the

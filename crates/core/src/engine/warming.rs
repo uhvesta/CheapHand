@@ -46,7 +46,7 @@ impl Engine {
 
     pub(super) async fn keep_warm(&mut self) {
         // It may have been turned off meanwhile.
-        self.look_at_servers().await;
+        self.look_at_servers();
         let full = self.core.context * 100 >= self.core.limit * FULLEST && self.core.limit > 0;
         if self.core.is_spent() || full || self.core.is_moving() {
             return self.warmth.forget();

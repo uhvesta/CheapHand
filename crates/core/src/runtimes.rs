@@ -13,6 +13,7 @@ use tokio::time::{sleep, timeout};
 use crate::config::Env;
 use crate::engine::give_back_soon;
 use crate::runtime::{Runtime, RuntimeError};
+use crate::serving::Shared;
 use crate::store::open_log;
 
 /// Most sessions on one runtime, with their sub-agents. What it takes by itself is little for so
@@ -196,6 +197,8 @@ struct All {
 pub struct Runtimes {
     all: Arc<Mutex<All>>,
     stays: Duration,
+    /// The MCP servers that sessions on them share.
+    pub(crate) shared: Shared,
 }
 
 impl std::fmt::Debug for Runtimes {

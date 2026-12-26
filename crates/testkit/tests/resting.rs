@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use cheaphand_core::{Runtimes, Start, Word};
 use cheaphand_protocol::{Command, Event};
-use cheaphand_testkit::{Script, Session, World, bash, call, says};
+use cheaphand_testkit::{Script, Session, World, bash, call, of_server, says};
 use serde_json::{Value, json};
 
 /// How long a session here does nothing before it leaves its runtime.
@@ -200,30 +200,37 @@ async fn whatever_comes_first_after_a_rest_works() {
     assert!(s.seen.iter().any(|h| title(&h.event)), "{}", s.told());
 }
 
-/// An MCP server ends with the session on the runtime, and may have something in its memory once it
-/// was used.
+/// An MCP server may have something in its memory once it was used. It runs on while the session that
+/// used it rests, and isn't started again when that goes on.
 #[tokio::test]
-async fn a_server_that_was_used_keeps_its_session_awake() {
-    for used in [false, true] {
-        let mut w = world!(Script::new([
-            call("sums-add", json!({"a": 2, "b": 3})),
-            says("Five."),
-        ]));
-        let sums = std::path::absolute(env!("CARGO_BIN_EXE_sums")).unwrap();
-        w.set("mcp_servers", json!({"sums": {"command": sums}}));
-        let start = Start {
-            rests: Some(SOON / 5),
-            ..w.begin()
-        };
-        let mut s = w.open_with(start).await;
-        if used {
-            s.turn("add them").await;
-            assert!(w.model.last("tool", None).contains('5'), "{}", s.told());
-        }
-        tokio::time::sleep(SOON * 5).await;
-        assert_eq!(at_work(&w).len(), usize::from(used));
-        assert!(wrong(&s).is_empty(), "{}", s.told());
-    }
+async fn a_server_that_was_used_stays_while_its_session_rests() {
+    let sum = || of_server("sums", "add", json!({"a": 2, "b": 3}));
+    let mut w = world!(Script::new([sum(), says("Five."), sum(), says("Five.")]));
+    let sums = std::path::absolute(env!("CARGO_BIN_EXE_sums")).unwrap();
+    let starts = format!(
+        "echo $$ >> '{}'; exec '{}'",
+        w.path("ran").display(),
+        sums.display()
+    );
+    let def = json!({"command": "sh", "args": ["-c", starts]});
+    w.set("mcp_servers", json!({"sums": def}));
+    let start = Start {
+        rests: Some(SOON / 5),
+        ..w.begin()
+    };
+    let mut s = w.open_with(start).await;
+    s.turn("add them").await;
+    let runs = || w.read("ran").lines().last().unwrap().to_owned();
+    let used = runs();
+    tokio::time::sleep(SOON * 5).await;
+    assert_eq!(at_work(&w).len(), 1, "that is the server's");
+    s.turn("add them again").await;
+    assert!(w.model.last("tool", None).contains("sum=5"), "{}", s.told());
+    assert_eq!(runs(), used, "it is the same one");
+    assert!(wrong(&s).is_empty(), "{}", s.told());
+    s.close().await;
+    tokio::time::sleep(SOON).await;
+    assert!(at_work(&w).is_empty());
 }
 
 /// What the user does with the servers in one session wakes no other.
@@ -243,8 +250,9 @@ async fn servers_that_are_turned_off_elsewhere_wake_nobody() {
     s.agent.words.send(Word::Servers).unwrap();
     tokio::time::sleep(SOON).await;
     assert_eq!(started(&w).len(), 1);
+    let before = asked(&w)["tools"].clone();
     s.turn("are you there?").await;
-    assert!(!asked(&w)["tools"].to_string().contains("sums"));
+    assert_eq!(asked(&w)["tools"], before, "what was said is not read anew");
     s.close().await;
 }
 

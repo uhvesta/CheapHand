@@ -67,6 +67,8 @@ pub struct Profile {
     pub effort: String,
     /// What it isn't told of.
     pub without: Vec<Told>,
+    /// Whether all tools of MCP servers are told with every request, where it says so itself.
+    pub mcp_listed: Option<bool>,
     /// Where one can start a chat of this kind.
     pub offered: Offered,
     /// Which of the places it is from decides, the first being the user's own.
@@ -130,6 +132,7 @@ struct Head {
     model: Option<String>,
     effort: Option<String>,
     without: Option<Tolds>,
+    mcp_listed: Option<bool>,
     offered: Option<Offered>,
 }
 
@@ -277,6 +280,7 @@ impl Draft {
             model: or(&h.model, &b.model).trim().to_owned(),
             effort: or(&h.effort, &b.effort).trim().to_owned(),
             without: h.without.as_ref().map_or(b.without, Tolds::list),
+            mcp_listed: h.mcp_listed.or(b.mcp_listed),
             offered: h.offered.unwrap_or(b.offered),
             path: self.path.clone(),
             source: self.source.clone(),

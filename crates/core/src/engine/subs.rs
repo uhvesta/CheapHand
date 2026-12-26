@@ -497,6 +497,7 @@ impl Engine {
         self.tools.clear(session);
         self.permits.clear(session);
         self.forms.clear(session);
+        self.leave_served(session);
     }
 
     fn let_go_of(&mut self, session: &str) {

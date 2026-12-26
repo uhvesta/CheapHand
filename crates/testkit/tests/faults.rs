@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use cheaphand_core::Start;
 use cheaphand_protocol::{Command, Event, Way};
-use cheaphand_testkit::{Say, Script, Session, World, bash, call, says};
+use cheaphand_testkit::{Say, Script, Session, World, bash, call, of_server, says};
 use serde_json::json;
 use tokio::time::timeout;
 
@@ -407,35 +407,26 @@ async fn a_sub_agent_whose_model_fails() {
     assert!(s.seen.iter().any(|h| end(&h.event)), "{}", s.told());
 }
 
-/// The runtime waits a minute for one that never answers, and the session with it.
+/// One that never answers holds nothing up, and one that can't start is told of.
 #[tokio::test]
 async fn servers_that_dont_start_are_named() {
-    let mut w = world!(Script::new([says("fine")]));
+    let use_it = of_server("quits", "x", json!({}));
+    let mut w = world!(Script::new([says("fine"), use_it, says("too bad")]));
     w.set(
         "mcp_servers",
-        json!({"quits": {"command": "false"}, "silent": {"command": "sleep", "args": ["600"]}}),
-    );
-    let mut agent = cheaphand_core::start(w.begin()).unwrap();
-    let told = async {
-        while let Some(h) = agent.events.recv().await {
-            if let Event::Note { text } = h.event {
-                return text;
-            }
-        }
-        String::new()
-    };
-    let text = timeout(Duration::from_secs(10), told).await.unwrap();
-    assert!(
-        text.contains("quits, silent") && text.contains("/mcp turns one off"),
-        "{text}"
-    );
-    w.set(
-        "mcp_servers",
-        json!({"quits": {"command": "false"}, "missing": {"command": "/no/such"}}),
+        json!({
+            "silent": {"command": "sleep", "args": ["600"]},
+            "quits": {"command": "false"},
+            "missing": {"command": "/no/such"},
+        }),
     );
     let mut s = w.open().await;
-    s.turn("Go").await;
+    timeout(Duration::from_secs(10), s.turn("Go"))
+        .await
+        .unwrap();
     assert_eq!(answers(&s), ["fine"]);
+    s.turn("Use it").await;
+    assert!(w.model.last("tool", None).contains("exited before"));
     for name in ["quits", "missing"] {
         let note = |e: &Event| matches!(e, Event::Note { text } if text.contains(&format!("MCP server {name} failed")));
         assert!(s.seen.iter().any(|h| note(&h.event)), "{}", s.told());
@@ -444,25 +435,22 @@ async fn servers_that_dont_start_are_named() {
 
 #[tokio::test]
 async fn a_server_that_ends_in_a_call_starts_again() {
-    let sum = |a: u32| call("sums-add", json!({"a": a, "b": 3}));
-    // It comes back in its own time, and until then the model finds no such tool.
-    let tries = (0..20).flat_map(|_| [sum(2).after(Duration::from_millis(300)), says("5")]);
+    let sum = |a: u32| of_server("sums", "add", json!({"a": a, "b": 3}));
     let mut w = world!(
-        Script::new([sum(13), says("It broke off.")].into_iter().chain(tries))
+        Script::new([sum(13), says("It broke off."), sum(2), says("5")])
             .when("Now the slow one", [sum(14), says("fine")])
     );
     let sums = std::path::absolute(env!("CARGO_BIN_EXE_sums")).unwrap();
     w.set("mcp_servers", json!({"sums": {"command": sums}}));
     let mut s = w.open().await;
     s.turn("Go").await;
-    let again = |e: &Event| matches!(e, Event::Note { text } if text.contains("It starts again"));
-    assert_eq!(s.seen.iter().filter(|h| again(&h.event)).count(), 1);
-    let mut tries = 0;
-    while !w.model.last("tool", None).contains("sum=5") {
-        tries += 1;
-        assert!(tries < 20, "{}", s.told());
-        s.turn("Try again").await;
-    }
+    assert!(
+        w.model
+            .last("tool", None)
+            .contains("ended in the middle of the call")
+    );
+    s.turn("Try again").await;
+    assert!(w.model.last("tool", None).contains("sum=5"), "{}", s.told());
     // One that never answers holds nothing up that the user can't stop.
     s.say("Now the slow one");
     s.until(|e| matches!(e, Event::ToolStart { args, .. } if args.contains("14")))

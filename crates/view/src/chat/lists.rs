@@ -300,7 +300,7 @@ impl Chat {
                     }
                 )
             } else {
-                "The MCP servers start with your first message.".to_owned()
+                "The MCP servers show once the session is open.".to_owned()
             };
             return self.note(text);
         }
@@ -313,7 +313,10 @@ impl Chat {
                     _ if all_off && s.off => {
                         "off, and stays off when the rest comes back".to_owned()
                     }
-                    // The runtime doesn't always say which it has.
+                    "unused" if s.tools.is_empty() => "starts when it is used".to_owned(),
+                    "unused" => {
+                        format!("{}, starts when it is used", plural(s.tools.len(), "tool"))
+                    }
                     "connected" if s.tools.is_empty() => "on".to_owned(),
                     "connected" => plural(s.tools.len(), "tool"),
                     "needs-auth" => "wants you to sign in".to_owned(),
@@ -383,7 +386,7 @@ impl Chat {
             hint,
             Pick::ServerSwitch(name.to_owned(), on),
         ));
-        if !off && s.status != "connected" {
+        if !off && !["connected", "unused"].contains(&s.status.as_str()) {
             items.push(Item::new(
                 "Try again",
                 "",

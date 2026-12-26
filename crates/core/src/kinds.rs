@@ -205,10 +205,10 @@ fn value_of(key: &str, value: &str) -> Result<Value, String> {
         "description" | "model" | "effort" | "offered" | "context" => {
             Ok(Value::from(value.trim().to_owned()))
         }
-        "meter" => match value.trim() {
+        "meter" | "mcp_listed" => match value.trim() {
             "true" => Ok(Value::Bool(true)),
             "false" => Ok(Value::Bool(false)),
-            _ => Err("The meter is true or false.".to_owned()),
+            _ => Err(format!("{key} is true or false.")),
         },
         _ => Err(format!("A kind of chat has no {key:?}.")),
     }

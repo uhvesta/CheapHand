@@ -4,8 +4,10 @@ use cheaphand_protocol::{Decision, Field, FieldKind, Filled, GoalState, Way};
 
 use super::*;
 use crate::between::conversation_path;
+use crate::config::Env;
 use crate::mcp::ServersOff;
 use crate::runtime::CantOpen;
+use crate::served::{Served, served};
 
 mod line;
 
@@ -2089,26 +2091,6 @@ fn changes_to_files_are_asked_about_with_what_they_change() {
     );
 }
 
-/// The calls that turned MCP servers on and off since the last time.
-fn switched(p: &mut Play) -> Vec<String> {
-    let all = std::mem::take(&mut p.calls).into_iter();
-    all.filter(|c| matches!(c.ask, Ask::McpSwitch { .. }))
-        .map(|c| {
-            let name = c.params.text("serverName");
-            format!("{} {name}", c.method.replace("session.mcp.", ""))
-        })
-        .collect()
-}
-
-/// The runtime has done the last of them.
-fn switches(p: &mut Play, name: &str) {
-    let ask = Ask::McpSwitch {
-        name: name.into(),
-        told: true,
-    };
-    p.act(|c, now, fx| c.reply(ask, Ok(Value::Null), now, fx));
-}
-
 fn off(all: bool, names: &[&str]) -> ServersOff {
     ServersOff {
         all,
@@ -2116,61 +2098,94 @@ fn off(all: bool, names: &[&str]) -> ServersOff {
     }
 }
 
-/// The runtime answers in no order, so each call for a server waits for the one before.
-#[test]
-fn servers_go_on_and_off_one_step_at_a_time() {
-    let mut p = Play::new(|_| {});
-    p.core.servers.off = off(false, &["b"]);
+/// A session with these servers, whose tools are known, each with how it runs.
+fn with_servers(p: &mut Play, servers: &[(&str, &str)]) {
+    let home = tempfile::tempdir().unwrap();
+    let own = |(name, runs): &(&str, &str)| {
+        let s = json!({"type": "local", "command": "x", "args": [], "tools": ["*"], "cheaphand": {"runs": runs, "key": name}});
+        ((*name).to_owned(), s)
+    };
+    let all = served(
+        home.path(),
+        servers.iter().map(own).collect(),
+        &Env::default(),
+    );
+    // It says so much that it is only told of in a line.
+    let about = "Adds. ".repeat(99);
+    let add =
+        json!({"name": "add", "description": about, "inputSchema": {"properties": {"a": {}}}});
+    let all: Vec<_> = { all.iter() }
+        .map(|s| Arc::new(s.with(vec![add.clone()])))
+        .collect();
+    p.core.servers.begin(&all);
+    let on = |s: &Arc<Served>| !p.core.servers.off.has(&s.name);
     p.core
-        .servers
-        .begin(["a", "b"].map(str::to_owned).into_iter());
-    p.act(|c, _, fx| c.turn_off(off(false, &["b"]), fx));
-    assert!(switched(&mut p).is_empty(), "it is as it should be");
-    p.act(|c, _, fx| c.turn_off(off(true, &["b"]), fx));
-    assert_eq!(switched(&mut p), ["disable a"]);
-    p.act(|c, _, fx| c.turn_off(off(false, &["b"]), fx));
-    p.act(|c, _, fx| c.turn_off(off(true, &["b"]), fx));
-    p.act(|c, _, fx| c.turn_off(off(false, &["b"]), fx));
-    assert!(switched(&mut p).is_empty());
-    switches(&mut p, "a");
-    assert_eq!(switched(&mut p), ["enable a"], "what holds in the end");
-    switches(&mut p, "a");
-    assert!(switched(&mut p).is_empty());
+        .tools
+        .offer(all.iter().filter(|s| on(s)).cloned().collect(), false);
 }
 
+fn wants(id: &str, args: Value) -> Value {
+    json!({"requestId": id, "permissionRequest": {"kind": "custom-tool", "toolName": "mcp", "toolCallId": "c", "args": args}})
+}
+
+/// The runtime asks about a tool of a server when it calls it, by the name that rules have for it.
 #[test]
-fn nothing_but_the_user_starts_a_server_that_is_off() {
+fn rules_hold_for_the_tools_of_servers() {
     let mut p = Play::new(|_| {});
-    p.core.servers.begin(["a".to_owned()].into_iter());
-    let ends = json!({"error": {"message": "MCP server 'a': Transport closed"}, "toolCallId": "1"});
-    p.event("tool.execution_complete", ends.clone());
-    assert_eq!(switched(&mut p), ["disable a"]);
-    p.act(|c, _, fx| c.turn_off(off(false, &["a"]), fx));
-    switches(&mut p, "a");
-    assert!(switched(&mut p).is_empty(), "it would have started again");
-    p.event("tool.execution_complete", ends);
-    assert!(switched(&mut p).is_empty());
-    // One that nobody here set up is stopped as well, and asks for no sign-in.
-    p.events.clear();
-    p.act(|c, _, fx| c.turn_off(off(true, &[]), fx));
-    let own = json!({"serverName": "of-the-runtime", "status": "needs-auth"});
-    p.event("session.mcp_server_status_changed", own);
-    assert_eq!(switched(&mut p), ["disable of-the-runtime"]);
-    assert!(!p.events.iter().any(|e| matches!(e, Event::Note { .. })));
+    with_servers(&mut p, &[("own", "on_use"), ("ours", "shared")]);
+    let add = |s: &str| json!({"server": s, "tool": "add", "args": {"a": 1}});
+    p.event("permission.requested", wants("1", add("own")));
+    assert_eq!(p.fx.permits, [("1".into(), true, String::new())]);
+    let call = json!({"toolCallId": "c", "toolName": "mcp", "arguments": add("own")});
+    p.event("external_tool.requested", call);
+    assert_eq!(p.fx.served.len(), 1);
+    let inner = json!({"requestId": "2", "permissionRequest": {"kind": "mcp", "toolCallId": "c", "serverName": "own", "toolName": "own-add", "args": {"a": 1}}});
+    p.event("permission.requested", inner);
+    assert!(p.fx.permits.is_empty());
+    let asks = |e: &Event| matches!(e, Event::Permission { tool, call, .. } if tool == "own/add" && call == "c");
+    assert!(p.events.iter().any(asks));
+    p.act(|c, _, fx| c.change_rule(Verdict::Deny, "ours/add", Keep::Session, false, fx));
+    let forbids = |p: &Play, s: &str| {
+        let wish = p.core.wish("mcp", &add(s)).unwrap();
+        p.core.forbids_served(&wish)
+    };
+    assert!(forbids(&p, "ours").is_some() && forbids(&p, "own").is_none());
+    p.core.turn_off(off(false, &["own"]));
+    assert!(
+        forbids(&p, "own")
+            .unwrap()
+            .contains("turned this MCP server off")
+    );
+}
+
+/// What the model was told of the servers comes before all that was said, so it stays.
+#[test]
+fn a_server_that_is_turned_on_later_is_told_of_with_the_next_message() {
+    let mut p = Play::new(|_| {});
+    p.core.servers.off = off(false, &["b"]);
+    with_servers(&mut p, &[("a", "on_use"), ("b", "on_use")]);
+    let told = |p: &Play| p.core.tools.declared(1).last().unwrap().description.clone();
+    let before = told(&p);
+    assert!(before.contains("- a: add(a?: any)") && !before.contains("- b:"));
+    p.core.turn_off(off(false, &[]));
+    p.act(|c, _, fx| c.switch_server("b", true, fx));
+    p.act(|c, _, fx| c.switch_server("a", true, fx));
+    assert_eq!(told(&p), before);
+    let news = ["The tool mcp has one more server:\n- b: add(a?: any)"];
+    assert_eq!(p.core.notices, news, "and of the other it knew");
 }
 
 #[test]
 fn a_server_that_fails_is_told_of_once() {
     let mut p = Play::new(|_| {});
     let is = |status: &str| json!({"serverName": "kb", "status": status, "error": "gone"});
+    with_servers(&mut p, &[("kb", "on_use")]);
     let told = |p: &Play| {
         let kb = |e: &&Event| matches!(e, Event::Note { text } if text.contains("server kb"));
         p.events.iter().filter(kb).count()
     };
-    p.event(
-        "session.mcp_servers_loaded",
-        json!({"servers": [{"name": "kb", "status": "failed", "error": "gone"}]}),
-    );
+    p.event("session.mcp_server_status_changed", is("failed"));
+    p.event("session.mcp_server_status_changed", is("not_configured"));
     p.event("session.mcp_server_status_changed", is("pending"));
     p.event("session.mcp_server_status_changed", is("failed"));
     assert_eq!(told(&p), 1);

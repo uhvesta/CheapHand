@@ -4,7 +4,7 @@ use std::os::unix::fs::PermissionsExt;
 
 use cheaphand_core::{Config, Start, add_plugin, switch_plugin, switch_skill};
 use cheaphand_protocol::{Command, Decision, Event, Keep};
-use cheaphand_testkit::{Script, World, bash, call, says};
+use cheaphand_testkit::{Script, World, bash, call, of_server, says};
 use serde_json::json;
 
 macro_rules! world {
@@ -74,7 +74,7 @@ async fn a_plugin_works_in_every_profile() {
     ] {
         let w = world!(Script::new([
             bash("kit-says"),
-            call("sums-add", json!({"a": 2, "b": 3})),
+            of_server("sums", "add", json!({"a": 2, "b": 3})),
             call("greet", json!({"name": "you"})),
             says("ok"),
             says("went"),
@@ -100,7 +100,7 @@ async fn a_plugin_works_in_every_profile() {
         assert!(system.contains(&skill), "{model}: {system}");
         assert!(!system.contains("Ships it"), "{model}: it is for the user");
         let has = names(&w, 0);
-        for t in ["bash", "greet", "sums-add"] {
+        for t in ["bash", "greet", "mcp"] {
             assert!(has.iter().any(|h| h == t), "{model}: {has:?}");
         }
         for (n, want) in [(1, "from the kit"), (2, "sum=5"), (3, "hi you")] {

@@ -7,6 +7,7 @@ mod jobs;
 mod named;
 mod others;
 mod resting;
+mod served;
 mod subs;
 mod warming;
 mod writes;
@@ -36,14 +37,15 @@ use self::files::Files;
 use self::handed::{LAST_STEP, makers, record_of};
 use self::jobs::Running;
 use self::resting::Rests;
+use self::served::Serve;
 use self::subs::Sub;
 use self::warming::Warmed;
 use self::writes::Writes;
 use crate::between::{Bounds, Want, Word};
 use crate::config::{Config, Env, Stamp, expand_home, make_home};
 use crate::core::{
-    AgentSpec, Ask, Beside, Core, CoreOptions, Fx, JobSpec, Outgoing, Work, intent_skill, load_own,
-    rules_of, tier_of,
+    AgentSpec, Ask, Beside, Core, CoreOptions, Fx, JobSpec, LOGIN_TO, Outgoing, Work, intent_skill,
+    load_own, rules_of, tier_of,
 };
 use crate::elsewhere::{FROM_CLI, TOLD};
 use crate::job::News;
@@ -58,11 +60,13 @@ use crate::prompt::{Facts, Prompts, of_kind};
 use crate::rules::Ground;
 use crate::runtime::{
     CantOpen, Runtime, RuntimeError, SessionSetup, Wanted, compaction, find_runtime, form_result,
-    permission_result, plain, provider_of, tool_result, with_own,
+    permission_result, plain, provider_of, tool_result,
 };
 use crate::runtimes::{Lease, Needs, Runtimes};
 use crate::sandbox;
 use crate::sending::{NAME, TREE, name_program};
+use crate::served::{RUNTIMES_OWN, runtimes_own, served};
+use crate::serving::{Given, News as ServerNews, Serving};
 use crate::signin::{COPILOT_TOKEN, shared_tokens};
 use crate::skills::{INTENT, Skill, SkillFrom};
 use crate::snapshot::SnapError;
@@ -80,8 +84,6 @@ use crate::warm::Warmth;
 const PATIENCE: Duration = Duration::from_secs(5);
 /// A session that isn't open after this waits for one of its MCP servers.
 const SLOW: Duration = Duration::from_secs(3);
-/// The MCP server that the runtime may bring by itself.
-const RUNTIMES_OWN: &str = "github-mcp-server";
 
 /// What a session is started with.
 #[derive(Debug, Clone, Default)]
@@ -176,8 +178,6 @@ impl Agent {
 
 /// What reaches the engine from its helpers.
 enum Inbox {
-    /// What it takes so long about.
-    Waits(String),
     /// It is on a runtime again, or can't be.
     Placed(Result<Lease, RuntimeError>),
     /// The models that there are, for a sub-agent that the session `who` asked for on one of them.
@@ -200,6 +200,20 @@ enum Inbox {
         result: Result<Value, String>,
         /// It is all that was ever said.
         whole: bool,
+    },
+    /// What a tool of an MCP server gave.
+    Served {
+        who: String,
+        call: String,
+        r: Result<Given, String>,
+    },
+    /// It was a while ago that nobody waited for that any more.
+    Serves {
+        call: String,
+    },
+    Server {
+        who: String,
+        news: ServerNews,
     },
     Judged {
         who: String,
@@ -294,6 +308,9 @@ struct Engine {
     out: mpsc::UnboundedSender<Happened>,
 
     sessions: HashMap<String, Box<Session>>,
+    /// The MCP servers of each, and the calls of their tools.
+    serving: HashMap<String, Arc<Serving>>,
+    serves: HashMap<String, Serve>,
     tools: Meeting<ToolResult>,
     permits: Meeting<PermissionResult>,
     forms: Meeting<ElicitationResult>,
@@ -750,6 +767,8 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
             wanted,
             out,
             sessions: HashMap::new(),
+            serving: HashMap::new(),
+            serves: HashMap::new(),
             tools: Meeting::new(),
             permits: Meeting::new(),
             forms: Meeting::new(),
@@ -935,7 +954,6 @@ impl Engine {
 
     async fn take(&mut self, m: Inbox) {
         match m {
-            Inbox::Waits(text) => self.tell(Event::Note { text }),
             Inbox::Models { who, spec, list } => self.models_came(&who, spec, list).await,
             Inbox::Placed(place) => self.is_placed(place),
             Inbox::Opened { who, result } if self.rests.wakes(&who) => {
@@ -944,9 +962,18 @@ impl Engine {
             Inbox::Opened { who, result } => {
                 let r = result.map(|s| drop(self.sessions.insert(who.clone(), s)));
                 self.with(&who, |c, _, fx| c.opened(r, fx)).await;
+                self.begin_servers(&who);
             }
+            Inbox::Served { who, call, r } => self.was_served(&who, call, r),
+            Inbox::Serves { call } => self.still_serves(&call),
+            Inbox::Server { who, news } => self.server_news(&who, news).await,
             Inbox::Event { who, event } => {
-                if !self.rests.minds(&who, &event) {
+                if event.event_type == "session.mcp_server_tools_loaded"
+                    && event.data.text("serverName") == RUNTIMES_OWN
+                {
+                    self.has_runtimes_own(&who);
+                }
+                if !self.rests.minds(&who) {
                     return;
                 }
                 // Before each request to the model, and each call of a tool.
@@ -954,7 +981,7 @@ impl Engine {
                     event.event_type.as_str(),
                     "assistant.turn_start" | "permission.requested"
                 ) {
-                    self.look_at_servers().await;
+                    self.look_at_servers();
                 }
                 if matches!(
                     event.event_type.as_str(),
@@ -1035,7 +1062,7 @@ impl Engine {
     async fn command(&mut self, c: Command) {
         match c {
             Command::Run { name, args } => {
-                self.look_at_servers().await;
+                self.look_at_servers();
                 let text = if name == INTENT
                     && (self.core.beside.is_some() || self.core.opts.intent)
                 {
@@ -1140,7 +1167,7 @@ impl Engine {
             | Command::Diff { .. } => self.travel(c).await,
             Command::Prompt { ref text, .. } => {
                 self.know_images(text);
-                self.look_at_servers().await;
+                self.look_at_servers();
                 self.with_core(|core, now, fx| core.command(c, now, fx))
                     .await;
             }
@@ -1202,8 +1229,8 @@ impl Engine {
             self.tell(Event::Settings);
         }
         match off {
-            Some(off) => self.with_core(|core, _, fx| core.turn_off(off, fx)).await,
-            None => self.look_at_servers().await,
+            Some(off) => self.servers_are_off(off),
+            None => self.look_at_servers(),
         }
         self.with_core(|core, now, fx| core.command(c, now, fx))
             .await;
@@ -1211,7 +1238,7 @@ impl Engine {
 
     /// Goes by what the settings say by now of MCP servers, of credits and of the cache. Another
     /// session may have changed them, or `cheaphand mcp`, or the user in the file.
-    async fn look_at_servers(&mut self) {
+    fn look_at_servers(&mut self) {
         if let Some(why) = self.warmth.look(&self.c.home) {
             self.tell(Event::Note { text: why });
         }
@@ -1228,11 +1255,8 @@ impl Engine {
         if !self.own_limit {
             self.core.opts.most_credits = c.most_credits;
         }
-        if self.is_resting() {
-            self.core.servers.off = c.servers_off;
-        } else if c.servers_off != self.core.servers.off {
-            self.with_core(|core, _, fx| core.turn_off(c.servers_off, fx))
-                .await;
+        if c.servers_off != self.core.servers.off {
+            self.servers_are_off(c.servers_off);
         }
     }
 
@@ -1289,6 +1313,7 @@ impl Engine {
             has(|e| matches!(e, Event::Idle { .. })),
             has(|e| matches!(e, Event::Stopped)),
         );
+        let begins = mine && !self.in_turn && has(|e| matches!(e, Event::Busy));
         if mine {
             self.in_turn |= has(|e| matches!(e, Event::Busy));
             if self.in_turn {
@@ -1322,6 +1347,9 @@ impl Engine {
                     ),
                 });
             }
+        }
+        if begins {
+            self.offer_again().await;
         }
         for c in fx.calls {
             self.call(who, c).await;
@@ -1430,6 +1458,9 @@ impl Engine {
                 Box::pin(self.start_job(who, spec)).await;
             }
         }
+        for (call, wish) in fx.served {
+            self.serve(who, call, wish);
+        }
         for (call, said) in fx.progress {
             self.say_progress(call, said);
         }
@@ -1440,6 +1471,7 @@ impl Engine {
             self.tools.clear(who);
             self.permits.clear(who);
             self.forms.clear(who);
+            self.leave_served(who);
         }
         if mine && !fx.start_without.is_empty() {
             Box::pin(self.start_again(&fx.start_without)).await;
@@ -1507,8 +1539,11 @@ impl Engine {
     /// A session that rests is opened again for it.
     async fn call(&mut self, who: &str, c: Outgoing) {
         self.rests.asked += 1;
+        if c.method == LOGIN_TO {
+            return self.login_to(who, c);
+        }
         if c.method == "session.account.setActive" {
-            self.rests.signed_in();
+            self.rests.holds();
         }
         let client = match self.client() {
             Some(client) if !self.rests.is_away(who) => client,
@@ -1575,35 +1610,32 @@ impl Engine {
         let Some(core) = self.core_of(who) else {
             return;
         };
-        let o = &core.opts;
-        let off = &core.servers.off;
-        let mcp = if o.child {
-            Ok(Map::new())
-        } else {
-            core.tools.servers(&self.mcp, off)
-        };
-        let mcp = match mcp {
-            Ok(mut m) => {
-                m.iter_mut().for_each(|(_, s)| with_own(s, &self.env));
-                m
+        let child = core.opts.child;
+        let off = core.servers.off.clone();
+        let mut servers = Vec::new();
+        if !child {
+            match core.tools.servers(&self.mcp, &off) {
+                Ok(m) => servers = served(&self.c.home, m, &self.env),
+                Err(why) => {
+                    let why = format!("The profile {} {why}.", core.profile_name());
+                    let _ = self.inbox.send(Inbox::Opened {
+                        who: who.to_owned(),
+                        result: Err(CantOpen::Setup(why)),
+                    });
+                    return;
+                }
             }
-            Err(why) => {
-                let why = format!("The profile {} {why}.", core.profile_name());
-                let _ = self.inbox.send(Inbox::Opened {
-                    who: who.to_owned(),
-                    result: Err(CantOpen::Setup(why)),
-                });
-                return;
+            let own = runtimes_own(&self.c.home);
+            if own.is_known() && core.tools.has_all_servers() {
+                servers.push(Arc::new(own));
             }
-        };
-        let servers: Vec<_> = mcp.keys().filter(|n| !off.has(n)).cloned().collect();
-        let mut mcp_off: Vec<_> = mcp.keys().filter(|n| off.has(n)).cloned().collect();
-        mcp_off.extend(off.names.iter().cloned());
+        }
+        let mut mcp_off: Vec<_> = off.names.clone();
         if off.all {
             mcp_off.push(RUNTIMES_OWN.to_owned());
         }
         for name in core.tools.named_servers() {
-            if off.has(name) && !o.child && !wakes {
+            if off.has(name) && !child && !wakes {
                 self.tell(Event::Note {
                     text: format!(
                         "The profile {} names the MCP server {name}, which is off. /mcp turns it on.",
@@ -1612,7 +1644,18 @@ impl Engine {
                 });
             }
         }
-        let names: Vec<_> = mcp.keys().cloned().collect();
+        let listed = core.profile.as_ref().and_then(|p| p.mcp_listed);
+        let listed = listed.unwrap_or(self.c.mcp_listed);
+        if let Some(core) = self.core_of_mut(who) {
+            core.servers.begin(&servers);
+            let mut on = servers.clone();
+            on.retain(|s| !off.has(&s.name));
+            core.tools.offer(on, listed);
+        }
+        let Some(core) = self.core_of(who) else {
+            return;
+        };
+        let o = &core.opts;
         // The runtime opens nothing in a folder it can't enter. What was said is there to read all
         // the same, and nothing is sent or run before the folder can be entered.
         let mut cwd = core.ground.cwd.clone();
@@ -1630,13 +1673,12 @@ impl Engine {
             tiers: core.tiers,
             tools: core.tools.clone(),
             timeout: o.bash_timeout,
-            mcp,
+            serves: false,
             mcp_off,
             hook_dirs: self.hook_dirs.clone(),
             provider: self.provider.clone(),
             vision: o.vision,
             compact: Some(compaction(&self.c)),
-            as_there: Vec::new(),
         };
         let opened = setup.clone();
         // The runtime writes a session down with its first message, and knows of none before. Where
@@ -1645,32 +1687,15 @@ impl Engine {
         self.rests.opens(who, resume);
         if who == self.core.session {
             self.warmth.setup = Some(opened);
-            self.core.servers.begin(names.into_iter());
         }
+        self.has_servers(who, &servers, &setup);
         let (inbox, wanted, who) = (self.inbox.clone(), self.wanted.clone(), who.to_owned());
         tokio::spawn(async move {
             if old.is_some() {
                 let _ = client.delete_session(&who.as_str().into()).await;
             }
             drop(old);
-            let opens = setup.open(&client, resume, wanted);
-            tokio::pin!(opens);
-            let soon = if servers.is_empty() {
-                None
-            } else {
-                timeout(SLOW, &mut opens).await.ok()
-            };
-            let opened = if let Some(o) = soon {
-                o
-            } else {
-                if !servers.is_empty() {
-                    let _ = inbox.send(Inbox::Waits(format!(
-                        "Waiting for the MCP servers to start: {}. One that doesn't answer is given up on after a minute. /mcp turns one off for good.",
-                        servers.join(", ")
-                    )));
-                }
-                opens.await
-            };
+            let opened = setup.open(&client, resume, wanted).await;
             match opened {
                 Ok((session, mut events)) => {
                     let _ = inbox.send(Inbox::Opened {
@@ -1708,6 +1733,14 @@ impl Engine {
             Work::Custom { .. } => false,
         };
         looks && !self.held.iter().any(|h| h.0 == who)
+    }
+
+    fn core_of_mut(&mut self, who: &str) -> Option<&mut Core> {
+        if who == self.core.session {
+            return Some(&mut self.core);
+        }
+        let mut subs = self.subs.iter_mut().map(|s| &mut s.core);
+        subs.find(|c| c.session == who)
     }
 
     fn core_of(&self, who: &str) -> Option<&Core> {

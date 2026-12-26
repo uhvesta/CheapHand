@@ -160,6 +160,10 @@ pub struct Config {
     pub trusted: Vec<PathBuf>,
     /// MCP servers by name.
     pub mcp: Value,
+    /// When they run, where one doesn't say so itself: a name of [`crate::mcp::Runs`].
+    pub mcp_runs: String,
+    /// All of their tools are told with every request, and not looked up.
+    pub mcp_listed: bool,
     /// And which of them the user turned off.
     pub servers_off: ServersOff,
     /// A model provider with its own key, in place of GitHub Copilot.
@@ -181,7 +185,7 @@ pub struct Config {
 
 /// What a project's own file may set, once its folder is trusted. Nothing that would run a
 /// program, send data elsewhere or ask less than the user wants.
-const OF_PROJECTS: [&str; 13] = [
+const OF_PROJECTS: [&str; 14] = [
     "model",
     "profile",
     "profile_rules",
@@ -195,6 +199,7 @@ const OF_PROJECTS: [&str; 13] = [
     "compact_keep",
     "bash_timeout",
     "agents",
+    "mcp_listed",
 ];
 
 /// Most levels of sub-agents.
@@ -379,6 +384,8 @@ impl Config {
             skills_off: v.texts("skills_off"),
             trusted: v.texts("trusted").iter().map(PathBuf::from).collect(),
             mcp: v.at("mcp_servers").clone(),
+            mcp_runs: named("mcp_runs"),
+            mcp_listed: flag("mcp_listed"),
             servers_off: ServersOff::read(&v),
             provider: v.at("provider").clone(),
             runtime: expand(v.text("runtime")),
