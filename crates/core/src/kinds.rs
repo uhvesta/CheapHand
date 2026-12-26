@@ -226,7 +226,7 @@ fn put(
 ) -> Result<(), String> {
     let at = file(&c.home, name);
     let was = fs::read_to_string(&at).ok();
-    let before = Kit::gather(c, env, cwd).profiles.broken;
+    let before = Kit::gather(c, env, cwd).profiles.broken.clone();
     let done = match &file_says {
         Some((head, body)) => {
             let _ = fs::create_dir_all(dir(&c.home));

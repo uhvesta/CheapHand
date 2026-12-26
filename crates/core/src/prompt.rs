@@ -4,9 +4,11 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use cheaphand_protocol::OwnPrompt;
 
+use crate::alike::Alike;
 use crate::config::Config;
 use crate::core::instruct;
 use crate::instructions::find_instructions;
@@ -169,7 +171,7 @@ pub fn system_prompt(c: &Config, k: &Kit, profile: &str) -> Result<String, Strin
 }
 
 /// What system prompts are put together from, whatever the profile.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Prompts {
     /// The user's text in place of that of every profile for sessions.
     own: Option<String>,
@@ -194,6 +196,12 @@ fn many(n: usize, one: &str) -> String {
 }
 
 impl Prompts {
+    /// The same, in the memory of another session that has it alike.
+    pub fn shared(self) -> Arc<Self> {
+        static ALL: Alike<Prompts> = Alike::new();
+        ALL.one(self.into())
+    }
+
     pub fn gather(c: &Config, k: &Kit, now: &Facts) -> Self {
         let p = &k.place;
         let own = fs::read_to_string(&c.prompt_file)

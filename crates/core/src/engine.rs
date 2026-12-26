@@ -53,7 +53,7 @@ use crate::job::News;
 use crate::json::Json;
 use crate::judge::judge;
 use crate::kept::{keep_rule, project_rules};
-use crate::kit::Kit;
+use crate::kit::{Kit, shared};
 use crate::mcp::switch_server;
 use crate::picture::{MOST_SENT, read_picture};
 use crate::profile::{FIRST, load_sizes, save_sizes};
@@ -397,8 +397,9 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
     let beside = !s.side.is_empty();
     s.sessions &= !beside;
     if beside {
-        kit.skills
-            .retain(|s| s.from != SkillFrom::Own || !matches!(&*s.name, NAME | TREE));
+        let all = kit.skills.iter();
+        let some = all.filter(|s| s.from != SkillFrom::Own || !matches!(&*s.name, NAME | TREE));
+        kit.skills = shared(some.cloned().collect());
     }
     if beside && known.is_none() {
         s.mode = s.mode.or(Some(AgentMode::Chat));
@@ -479,6 +480,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
             path.push_str(&format!(":{}", d.display()));
         }
     }
+    s.env = s.env.shared();
     let hook_dirs = kit
         .hooks(&c.home)
         .map_err(|e| CantStart(format!("The plugins' hooks can't be prepared: {e}.")))?;
@@ -511,7 +513,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         _ => String::new(),
     };
     if !s.profile.is_empty() {
-        profiles.fix(&s.profile);
+        Arc::make_mut(&mut profiles).fix(&s.profile);
     }
     let wrong = |why: String| CantStart(why);
     profiles.check().map_err(wrong)?;
@@ -531,10 +533,10 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
     };
     let opts = CoreOptions {
         home: c.home.clone(),
-        profiles: Arc::new(profiles),
+        profiles,
         kind: kind_of_chat,
         free_effort: fresh && s.effort.is_empty(),
-        prompts: Arc::new(Prompts::gather(&c, &kit, &Facts::now())),
+        prompts: Prompts::gather(&c, &kit, &Facts::now()).shared(),
         role: of_kind(kind.as_ref()),
         bash_timeout: c.bash_timeout,
         compact: c.compact,
@@ -727,65 +729,67 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
     let bounds = core.bounds();
     let runtimes = s.runtimes;
     let rests = Rests::after(s.rests);
+    // It goes to its task as one piece: whatever a task is given it has room for until its end, also
+    // where that has gone on to something in it.
+    let (inbox, news) = mpsc::unbounded_channel();
+    let (wanted, asks) = mpsc::unbounded_channel();
+    let mut e = Box::new(Engine {
+        core,
+        env: s.env,
+        needs,
+        runtimes,
+        runtime: None,
+        rests,
+        warmth: Warmth::default(),
+        provider,
+        mcp: kit.mcp.clone(),
+        // It may have changed since it was read.
+        settings: None,
+        own_limit: s.most_credits.is_some(),
+        hook_dirs,
+        kit: Arc::new(kit),
+        origin,
+        created,
+        used,
+        in_turn: false,
+        owed: old.owed,
+        agent,
+        from: Instant::now(),
+        inbox,
+        wanted,
+        out,
+        sessions: HashMap::new(),
+        serving: HashMap::new(),
+        serves: HashMap::new(),
+        tools: Meeting::new(),
+        permits: Meeting::new(),
+        forms: Meeting::new(),
+        jobs: HashMap::new(),
+        subs: Vec::new(),
+        waiting_subs: Vec::new(),
+        parting: HashSet::new(),
+        known_models: Vec::new(),
+        errands: Vec::new(),
+        wants,
+        count: 0,
+        files,
+        held: Vec::new(),
+        files_work: jobs::work_on_files(),
+        writes: Writes::default(),
+        full: false,
+        unkept: false,
+        ended: false,
+        c,
+    });
     tokio::spawn(async move {
-        let runtime = match runtimes.place(&core.session, &needs).await {
-            Ok(r) => Some(r),
-            Err(e) => {
-                let _ = out.send(Event::error(e.to_string()).into());
-                let _ = out.send(Event::Stopped.into());
+        match e.runtimes.place(&e.core.session, &e.needs).await {
+            Ok(r) => e.runtime = Some(r),
+            Err(why) => {
+                let _ = e.out.send(Event::error(why.to_string()).into());
+                let _ = e.out.send(Event::Stopped.into());
                 return;
             }
-        };
-        let (inbox, news) = mpsc::unbounded_channel();
-        let (wanted, asks) = mpsc::unbounded_channel();
-        let e = Engine {
-            core,
-            env: s.env,
-            needs,
-            runtimes,
-            runtime,
-            rests,
-            warmth: Warmth::default(),
-            provider,
-            mcp: kit.mcp.clone(),
-            // It may have changed since it was read.
-            settings: None,
-            own_limit: s.most_credits.is_some(),
-            hook_dirs,
-            kit: Arc::new(kit),
-            origin,
-            created,
-            used,
-            in_turn: false,
-            owed: old.owed,
-            agent,
-            from: Instant::now(),
-            inbox,
-            wanted,
-            out,
-            sessions: HashMap::new(),
-            serving: HashMap::new(),
-            serves: HashMap::new(),
-            tools: Meeting::new(),
-            permits: Meeting::new(),
-            forms: Meeting::new(),
-            jobs: HashMap::new(),
-            subs: Vec::new(),
-            waiting_subs: Vec::new(),
-            parting: HashSet::new(),
-            known_models: Vec::new(),
-            errands: Vec::new(),
-            wants,
-            count: 0,
-            files,
-            held: Vec::new(),
-            files_work: jobs::work_on_files(),
-            writes: Writes::default(),
-            full: false,
-            unkept: false,
-            ended: false,
-            c,
-        };
+        }
         e.run(from_user, news, asks, to_agent).await;
     });
     Ok(Agent {
@@ -821,7 +825,7 @@ impl Engine {
     }
 
     async fn run(
-        mut self,
+        mut self: Box<Self>,
         mut commands: mpsc::UnboundedReceiver<Command>,
         mut inbox: mpsc::UnboundedReceiver<Inbox>,
         mut asks: mpsc::UnboundedReceiver<(String, Wanted)>,

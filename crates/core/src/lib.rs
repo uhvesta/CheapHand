@@ -1,4 +1,5 @@
 //! The agent: what it knows, decides and runs, without a front end.
+mod alike;
 mod between;
 mod carry;
 mod checkout;

@@ -117,7 +117,7 @@ impl Kind {
             ],
             program: n.program.clone(),
             signs_in: n.signs_in,
-            env,
+            env: env.shared(),
         }
     }
 }

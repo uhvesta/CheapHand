@@ -4,10 +4,12 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
+use crate::alike::Alike;
 use crate::config::{Config, Env, write_whole};
 use crate::json::Json;
 use crate::mcp::{ServersOff, mcp_servers};
@@ -25,13 +27,13 @@ pub struct Kit {
     /// Where the chat works, if that isn't in the project that it is about.
     pub(crate) away: Option<PathBuf>,
     pub plugins: Vec<Plugin>,
-    pub skills: Vec<Skill>,
+    pub skills: Arc<Vec<Skill>>,
     /// Plugins that are there and switched off, and skills.
     pub plugins_off: Vec<Plugin>,
     pub skills_off: Vec<Skill>,
     pub agents: Vec<AgentKind>,
     pub prompts: Vec<Prompt>,
-    pub profiles: Profiles,
+    pub profiles: Arc<Profiles>,
     /// MCP servers by name as the runtime takes them, with those that are off.
     pub mcp: Map<String, Value>,
     pub servers_off: ServersOff,
@@ -43,6 +45,12 @@ pub struct Kit {
     pub changed: Vec<String>,
     /// What the user should know, such as a server that was left out.
     pub notes: Vec<String>,
+}
+
+/// The skills, in the memory of another session that has the same.
+pub(crate) fn shared(skills: Vec<Skill>) -> Arc<Vec<Skill>> {
+    static ALL: Alike<Vec<Skill>> = Alike::new();
+    ALL.one(skills.into())
 }
 
 impl Kit {
@@ -131,7 +139,7 @@ impl Kit {
             add_new(&mut prompts, &p.prompts, |q| &q.name);
         }
         add_new(&mut skills, &own_skills(&c.home), |s| &s.name);
-        let (skills, skills_off) = skills
+        let (skills, skills_off): (Vec<_>, _) = skills
             .into_iter()
             .partition(|s| !off(&c.skills_off, &s.name));
         let mcp = mcp_servers(c, env, base, powers, &plugins, &mut notes);
@@ -141,10 +149,12 @@ impl Kit {
         let said = theirs.as_ref().unwrap_or(c);
         let profiles = Profiles::gather(&own, ways, &said.profile, said.profile_rules.clone());
         own_hooks.retain(|d| !d.is_empty());
+        static PROFILES: Alike<Profiles> = Alike::new();
+        let profiles = PROFILES.one(profiles.into());
         Self {
             plugins,
             plugins_off,
-            skills,
+            skills: shared(skills),
             skills_off,
             agents,
             prompts,
@@ -373,6 +383,27 @@ mod tests {
         assert!(at("System: ") < at("- s: ") && at("root rules") < at("sub rules"));
     }
 
+    #[test]
+    fn sessions_that_have_a_thing_alike_share_it() {
+        let home = tempfile::tempdir().unwrap();
+        let env = Env::from([("CHEAPHAND_HOME".into(), home.path().display().to_string())]);
+        let c = Config::load(&env).unwrap();
+        let facts = crate::prompt::Facts::now();
+        let kit = || Kit::gather(&c, &env, Path::new("/none"));
+        let prompts = |k| crate::prompt::Prompts::gather(&c, k, &facts).shared();
+        let (a, b) = (kit(), kit());
+        assert!(Arc::ptr_eq(&a.skills, &b.skills) && Arc::ptr_eq(&a.profiles, &b.profiles));
+        let (of_a, of_b) = (prompts(&a), prompts(&b));
+        assert!(Arc::ptr_eq(&of_a, &of_b));
+        // What changes is another from then on, and the old one stays as it was.
+        let at = home.path().join("skills/new/SKILL.md");
+        fs::create_dir_all(at.parent().unwrap()).unwrap();
+        fs::write(at, "---\nname: new\ndescription: d\n---\nDo it.").unwrap();
+        let now = kit();
+        assert_eq!(now.skills.len(), a.skills.len() + 1);
+        assert!(!Arc::ptr_eq(&prompts(&now), &of_a));
+    }
+
     /// Whoever has many plugins has many folders of skills. Asking of each skill whether it is in each
     /// of them took minutes with these.
     #[test]
@@ -388,7 +419,7 @@ mod tests {
             knows: Vec::new(),
             ..k.skills[0].clone()
         };
-        k.skills = (0..5000).map(of).collect();
+        k.skills = Arc::new((0..5000).map(of).collect());
         let facts = crate::prompt::Facts::now();
         let from = std::time::Instant::now();
         crate::prompt::Prompts::gather(&c, &k, &facts);

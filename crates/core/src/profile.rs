@@ -526,7 +526,7 @@ fn broken(d: &Draft, why: String) -> Broken {
 }
 
 /// The profiles and tools there are, and how a new session comes to its profile.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Profiles {
     /// The first of a name wins, also where it can't be used.
     pub list: Vec<Profile>,

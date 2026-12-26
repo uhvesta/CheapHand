@@ -13,6 +13,7 @@ use cheaphand_protocol::{AgentMode, Permissions};
 use serde_json::{Map, Value, json};
 use thiserror::Error;
 
+use crate::alike::Alike;
 use crate::json::Json;
 use crate::limits::CompactRules;
 use crate::mcp::ServersOff;
@@ -23,6 +24,14 @@ use crate::settings::{self, Setting};
 /// Sessions of one terminal, and all that a session keeps it for, share one until they change it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Env(Arc<BTreeMap<String, String>>);
+
+impl Env {
+    /// The same, in the memory of another session that has it alike.
+    pub(crate) fn shared(self) -> Self {
+        static ALL: Alike<BTreeMap<String, String>> = Alike::new();
+        Self(ALL.one(self.0))
+    }
+}
 
 impl Deref for Env {
     type Target = BTreeMap<String, String>;
