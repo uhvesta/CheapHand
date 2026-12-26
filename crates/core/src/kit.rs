@@ -88,12 +88,19 @@ impl Kit {
                 .extend([".cheaphand/hooks", ".github/hooks"].map(|d| texts_in(&base.join(d))));
         }
         if place.trusted {
+            let (mut of_agents, mut of_prompts) = (Vec::new(), Vec::new());
             for d in [".cheaphand/agents", ".github/agents", ".claude/agents"] {
-                collect_agents(&base.join(d), &mut agents);
+                collect_agents(&base.join(d), &mut of_agents);
             }
             for d in [".cheaphand/commands", ".github/prompts", ".claude/commands"] {
-                collect_prompts(&base.join(d), &mut prompts);
+                collect_prompts(&base.join(d), &mut of_prompts);
             }
+            of_agents.retain(|a| !place.leaks(c, &a.path));
+            of_prompts.retain(|p| !place.leaks(c, &p.path));
+            add_new(&mut agents, &of_agents, |a| &a.name);
+            add_new(&mut prompts, &of_prompts, |p| &p.name);
+            let project = |s: &Skill| s.from == SkillFrom::Project;
+            skills.retain(|s| !(project(s) && place.leaks(c, &s.path)));
         }
         for p in &plugins {
             let theirs = p.skills.iter().cloned();

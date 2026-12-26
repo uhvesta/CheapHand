@@ -43,7 +43,11 @@ pub(crate) fn unread(c: &Config, p: &Place) -> Option<String> {
             collect(&p.root().join(dir), end, 0, &mut files);
         }
     }
+    let own = c.home.join("AGENTS.md");
     let bad = |f: &PathBuf| {
+        if *f != own && p.leaks(c, f) {
+            return Some(format!("{} (it leads to where keys are kept)", f.display()));
+        }
         let e = fs::read_to_string(f).err()?;
         (e.kind() != ErrorKind::NotFound).then(|| format!("{} ({})", f.display(), in_words(&e)))
     };
@@ -66,14 +70,15 @@ pub fn find_instructions(c: &Config, p: &Place) -> Instructions {
     if !p.trusted {
         return out;
     }
-    for f in p.instruction_files() {
+    let fine = |f: &PathBuf| !p.leaks(c, f);
+    for f in p.instruction_files().into_iter().filter(fine) {
         add(f, p.root());
     }
     for (dir, end, key) in FOLDERS {
         let mut files = Vec::new();
         collect(&p.root().join(dir), end, 0, &mut files);
         files.sort();
-        for f in files {
+        for f in files.into_iter().filter(fine) {
             let Ok(text) = fs::read_to_string(&f) else {
                 continue;
             };
@@ -258,6 +263,62 @@ mod tests {
         );
         let short = "word\n".repeat(100);
         assert_eq!(cut(&short, Some(1)), short);
+    }
+
+    #[test]
+    fn no_link_of_a_project_brings_keys() {
+        let t = tempfile::tempdir().unwrap();
+        let t = t.path().canonicalize().unwrap();
+        let root = t.join("p");
+        let put = |f: &str, text: &str| {
+            let at = t.join(f);
+            fs::create_dir_all(at.parent().unwrap()).unwrap();
+            fs::write(at, text).unwrap();
+        };
+        put("me/.aws/credentials", "KEY");
+        put("me/.ssh/id_rsa", "KEY");
+        put("home/token", "KEY");
+        put("me/rules.md", "Be brief.");
+        put("p/.git/HEAD", "");
+        for (at, to) in [
+            ("AGENTS.md", "me/.aws/credentials"),
+            (".github/copilot-instructions.md", "me/rules.md"),
+            (".claude/rules/a.md", "me/.ssh/id_rsa"),
+            (".claude/skills/a/SKILL.md", "me/.ssh/id_rsa"),
+            (".claude/skills/b/SKILL.md", "me/rules.md"),
+            (".claude/commands/a.md", "home/token"),
+            (".claude/commands/b.md", "me/rules.md"),
+            (".github/agents/a.md", "me/.aws/credentials"),
+        ] {
+            let at = root.join(at);
+            fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(t.join(to), at).unwrap();
+        }
+        let env = Env::from([
+            (
+                "CHEAPHAND_HOME".into(),
+                t.join("home").display().to_string(),
+            ),
+            ("HOME".into(), t.join("nobody").display().to_string()),
+        ]);
+        let mut c = Config::load(&env).unwrap();
+        c.trust(&root).unwrap();
+        let k = crate::kit::Kit::gather(&c, &env, &root);
+        let always = find_instructions(&c, &k.place).always;
+        let always: Vec<_> = always.iter().map(|a| a.1.as_str()).collect();
+        assert_eq!(always, ["Be brief."]);
+        let skills = k.skills.iter().filter(|s| s.path.starts_with(&root));
+        assert_eq!(skills.map(|s| &*s.name).collect::<Vec<_>>(), ["b"]);
+        assert_eq!(
+            k.prompts.iter().map(|p| &*p.name).collect::<Vec<_>>(),
+            ["b"]
+        );
+        assert!(k.agents.is_empty(), "{:?}", k.agents);
+        assert!(
+            k.notes
+                .join(" ")
+                .contains("AGENTS.md (it leads to where keys are kept)")
+        );
     }
 
     #[test]
