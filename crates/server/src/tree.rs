@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use cheaphand_core::{
-    SessionInfo, list_sessions, load_about, load_session, losses, now_ms, save_about, spaces_left,
+    HANDED, SessionInfo, list_sessions, load_about, load_session, losses, now_ms, save_about,
+    spaces_left,
 };
 use cheaphand_protocol::{
     About, AboutChange, Archived, AttachmentKind, Losses, PullOf, Review, RpcError, Sent, Standing,
@@ -209,6 +210,59 @@ pub(crate) fn sent_last(home: &Path, session: &str, number: u64) -> bool {
     let all = Tree::read(home).all.into_iter();
     all.filter(|(s, _)| s.id != session)
         .all(|(_, a)| when(a) <= own)
+}
+
+/// The user wrote in a session that an agent made. If it was put away it is back.
+pub(crate) fn wrote(home: &Path, id: &str) {
+    let _held = hold();
+    let mut a = load_about(home, id);
+    if a.wrote {
+        return;
+    }
+    a.wrote = true;
+    if a.standing == Standing::Archived {
+        let standing = a.was;
+        let _ = a.apply(AboutChange::Stand { standing }, now_ms(), |_| String::new());
+    }
+    // Without it the session may be put away once more.
+    let _ = save_about(home, id, &a);
+}
+
+/// Puts away what `id` handed off, with all under it, that gave its result before `began` and that
+/// nobody ever did anything with. `used` are those that somebody looks at, or that aren't done.
+/// Whether there was any.
+pub(crate) fn tidy(home: &Path, id: &str, began: u64, used: &[String]) -> bool {
+    let _held = hold();
+    let t = Tree::read(home);
+    let idle = |s: &str| {
+        let Some((info, a)) = t.get(s) else {
+            return false;
+        };
+        let commented = crate::notes::path(home, s).exists();
+        info.origin.how == HANDED && a.is_untouched() && !commented && !used.iter().any(|u| u == s)
+    };
+    let over = t.all.iter().filter(|(s, a)| {
+        // One that somebody brought back stays.
+        s.origin.from == id && s.origin.done && s.used < began && a.is_empty()
+    });
+    let mut any = false;
+    for (s, _) in over {
+        let family = t.family(&s.id);
+        if !family.iter().all(|f| idle(f)) {
+            continue;
+        }
+        for f in family {
+            let mut a = load_about(home, f);
+            let away = AboutChange::Stand {
+                standing: Standing::Archived,
+            };
+            let done = a.standing == Standing::Archived
+                || a.apply(away, now_ms(), |s| t.title(s)).is_ok()
+                    && save_about(home, f, &a).is_ok();
+            any |= done;
+        }
+    }
+    any
 }
 
 /// Its user has seen it. `true` if there was something unread.

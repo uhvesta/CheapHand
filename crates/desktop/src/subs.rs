@@ -2,7 +2,7 @@
 //! sub-agents, and the chats beside it. Each has a line under the session in the tree, so that one
 //! press goes from any of them to any other. What is open in the window is a [`Where`].
 
-use cheaphand_protocol::{Attachment, Review, Stands as Said, Thread};
+use cheaphand_protocol::{Attachment, Review, SessionEntry, Stands as Said, Thread};
 use cheaphand_text::first_line;
 
 use crate::aside::{Page, PageOf, Reading};
@@ -132,6 +132,10 @@ impl Desk {
         let beside = t.beside.as_ref().filter(|_| there && page.is_none());
         let beside = beside.map(|b| &b.what);
         for (depth, k) in t.family() {
+            if self.handed(&k.call).is_some() {
+                // It is a session, which has a line of its own.
+                continue;
+            }
             let of = Of::Beside(What::Agent(k.call.clone()));
             let on = matches!(beside, Some(What::Agent(call)) if *call == k.call);
             let turn = t.turn_of(k);
@@ -166,6 +170,24 @@ impl Desk {
             }
         }
         out
+    }
+
+    /// The session that the call `call` of the one in view handed something off to.
+    pub(crate) fn handed(&self, call: &str) -> Option<&SessionEntry> {
+        let host = &self.in_view().chat.host;
+        let is = |s: &&SessionEntry| s.how == "handed" && s.call == call && s.host == *host;
+        self.sessions.iter().find(is)
+    }
+
+    /// What shows what that call handed off.
+    pub(crate) fn to_handed(&self, call: &str) -> Action {
+        match self.handed(call) {
+            Some(s) => Action::Go {
+                session: s.id.clone(),
+                cwd: s.cwd.clone(),
+            },
+            None => Action::Beside(Some(What::Agent(call.to_owned()))),
+        }
     }
 
     /// The changes that were sent for review in a session, the latest first.

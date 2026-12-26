@@ -462,11 +462,14 @@ pub enum Event {
     Heard,
     /// The model broke off and is asked again: what it had written of its answer is void.
     Again,
-    /// The call `call` of the `agent` tool started the session `child`, which goes its own way.
+    /// The call `call` of the `agent` tool started the session `child`, which goes its own way. With
+    /// `handed` it works for this one until it has given its result, and what it does comes here too.
     Child {
         call: String,
         child: String,
         title: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        handed: bool,
     },
     /// A message that the agent of another session sent, because its user asked for it.
     Told {
@@ -497,6 +500,30 @@ pub enum Event {
 }
 
 impl Event {
+    /// Whether a session shows this of what it handed off, or it is only for those who look at that.
+    pub const fn shows_above(&self) -> bool {
+        matches!(
+            self,
+            Self::Child { .. }
+                | Self::User { .. }
+                | Self::Delta { .. }
+                | Self::Answer { .. }
+                | Self::Thinking { .. }
+                | Self::Busy
+                | Self::Idle { .. }
+                | Self::Error { .. }
+                | Self::ToolStart { .. }
+                | Self::ToolOutput { .. }
+                | Self::ToolEnd { .. }
+                | Self::Writing { .. }
+                | Self::Wrote { .. }
+                | Self::Permission { .. }
+                | Self::Settled { .. }
+                | Self::Note { .. }
+                | Self::ContextEdited { .. }
+        )
+    }
+
     /// One that nothing helps against but to do something else.
     pub fn error(text: impl Into<String>) -> Self {
         Self::Error {

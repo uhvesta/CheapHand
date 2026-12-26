@@ -2,9 +2,11 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use cheaphand_core::{Env, Word};
+use cheaphand_core::{Env, Word, now_ms};
 use cheaphand_protocol::{Command, Event, Happened, Permissions};
 use tokio::sync::mpsc::{self, error::SendError};
+
+use crate::handed::Handed;
 
 /// How much of a running command's output is kept.
 const MOST_OUTPUT: usize = 256 << 10;
@@ -16,6 +18,12 @@ pub(crate) struct Live {
     pub cwd: String,
     /// The session that it is a chat beside, and what for.
     pub beside: Option<(String, String)>,
+    /// It is on the engine of another session.
+    pub handed: Option<Handed>,
+    /// An agent made it.
+    pub made: bool,
+    /// When a turn began that its user asked for, until that is over.
+    pub began: Option<u64>,
     /// Without it the session ends.
     pub commands: Option<mpsc::UnboundedSender<Command>>,
     log: Vec<Happened>,
@@ -59,7 +67,7 @@ fn state_of(e: &Event) -> Option<&'static str> {
 }
 
 /// Whether the user wants this done though the session is another one by then.
-fn says(c: &Command) -> bool {
+pub(crate) fn says(c: &Command) -> bool {
     matches!(
         c,
         Command::Prompt { .. } | Command::Run { .. } | Command::Shell { .. } | Command::Retry
@@ -96,6 +104,9 @@ impl Live {
         Self {
             cwd,
             beside: None,
+            handed: None,
+            made: false,
+            began: None,
             words,
             paired: false,
             env,
@@ -154,7 +165,7 @@ impl Live {
 
     /// Whether it still takes commands.
     pub fn open(&self) -> bool {
-        self.commands.is_some()
+        self.commands.is_some() || self.handed.as_ref().is_some_and(|h| !h.leaves)
     }
 
     /// What a client that joins has to hear.
@@ -222,9 +233,14 @@ impl Live {
             Event::Idle { .. } if main => self.busy = false,
             Event::User { .. } | Event::Told { .. } if main => {
                 self.wrong = false;
+                if !self.busy && matches!(h.event, Event::User { .. }) {
+                    self.began = Some(now_ms());
+                }
                 // One that is still starting gets to it later, and mustn't be let go of before.
                 self.coming &= !self.busy;
             }
+            // What came before was only shown again.
+            Event::Ready { .. } if main => self.began = None,
             Event::Error { .. } if main => (self.wrong, self.coming) = (true, false),
             Event::Tasks { list } if main => self.tasks = !list.is_empty(),
             Event::ToolStart { id, tool, .. } if tool == "!" => self.own.push(id.clone()),

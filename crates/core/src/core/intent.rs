@@ -451,11 +451,8 @@ impl Core {
     }
 
     fn keep_intent(&self) {
-        // A sub-agent has it from the session, and a file that can't be written costs only the way
-        // back after a restart.
-        if !self.opts.child {
-            let _ = save_intent(&self.opts.home, &self.session, &self.intent);
-        }
+        // A file that can't be written costs only the way back after a restart.
+        let _ = save_intent(&self.opts.home, &self.session, &self.intent);
     }
 
     pub(super) fn push_intent(&self, fx: &mut Fx) {
@@ -551,11 +548,16 @@ impl Core {
 
     /// A sub-agent takes over what holds in the session it works for.
     pub fn heed(&mut self, main: &Self, fx: &mut Fx) {
+        let had = self.has_intent();
         self.intent = Intent {
             text: main.intent.text.clone(),
             state: main.intent.state,
             ..Intent::default()
         };
+        if had || self.has_intent() {
+            // It may go on by itself later, and knows of it by then.
+            self.keep_intent();
+        }
         self.say_intent(fx);
     }
 

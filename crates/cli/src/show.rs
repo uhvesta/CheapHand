@@ -4,7 +4,8 @@ use std::process::ExitCode;
 
 use cheaphand_core::text::{count, duration, first_line, tilde};
 use cheaphand_core::{
-    Kit, Start, describe_settings, list_sessions, now_ms, set_setting, start, system_prompt,
+    Kit, Start, describe_settings, is_agents_own, list_sessions, now_ms, set_setting, start,
+    system_prompt,
 };
 use cheaphand_protocol::{Command, Event};
 
@@ -30,6 +31,7 @@ pub(crate) fn sessions(h: &Here, all: bool) {
     for s in list_sessions(&h.config.home)
         .into_iter()
         .filter(|s| all || s.cwd == h.cwd || s.damaged.is_some())
+        .filter(|s| all || !is_agents_own(&h.config.home, s))
     {
         any = true;
         let place = if all {

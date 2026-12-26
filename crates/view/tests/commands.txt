@@ -102,12 +102,12 @@
 /pair
     new, after two turns, while it works, while it asks, forked, rewound: 
     side, intent, helper: (/pair is for a session, and this is a chat beside one.)
-/todo
+/intents
     new, after two turns, while it works, while it asks, forked, rewound: 
-    side, intent, helper: (/todo is for a session, and this is a chat beside one.)
-/todo Take coupon codes
+    side, intent, helper: (/intents is for a session, and this is a chat beside one.)
+/intents Take coupon codes
     new, after two turns, while it works, while it asks, forked, rewound: 
-    side, intent, helper: (/todo is for a session, and this is a chat beside one.)
+    side, intent, helper: (/intents is for a session, and this is a chat beside one.)
 /inbox
     new, after two turns, while it works, while it asks, forked, rewound: 
     side, intent, helper: (/inbox is for a session, and this is a chat beside one.)
@@ -189,7 +189,7 @@
 /add-dir /nowhere
     always: ! There is no folder /nowhere.
 /skills
-    always: [3 skills. The model uses them by itself, or run one with /NAME: 4 lines, /intent]
+    always: [4 skills. The model uses them by itself, or run one with /NAME: 5 lines, /intent]
 /agents
     new, after two turns, while it works, while it asks, forked, rewound: · There are no named agents here. The model can still hand tasks to plain sub-agents.
     side, intent, helper: (/agents is for a session, and this is a chat beside one.)

@@ -415,7 +415,12 @@ impl Talk {
                 return;
             }
         }
-        if let Event::Child { call, .. } = &h.event {
+        if let Event::Child {
+            call,
+            handed: false,
+            ..
+        } = &h.event
+        {
             // That one is a session, which goes its own way.
             self.kids.retain(|k| k.call != *call);
         }

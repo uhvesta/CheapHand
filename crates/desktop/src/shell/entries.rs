@@ -832,9 +832,13 @@ impl Shell {
             let click = self.sends(move || Action::ReviewNamed(title.clone()), cx);
             self.line_to(key, picture, color, false, click)
         } else if c.is_agent() {
-            // Its whole conversation opens beside this one, and closes again.
-            let to = (!shown).then(|| What::Agent(c.id.clone()));
-            let click = self.sends(move || Action::Beside(to.clone()), cx);
+            // It is a session of its own, or opens beside this one and closes again.
+            let to = if shown {
+                Action::Beside(None)
+            } else {
+                self.store.with_state(|d| d.to_handed(&c.id))
+            };
+            let click = self.sends(move || to.clone(), cx);
             self.line_to(key, picture, color, open || shown, click)
         } else {
             self.line(key, picture, color, open, cx)

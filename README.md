@@ -238,7 +238,7 @@ Servers don't know of each other: only your window connects them.
 
 ## Sub-agents
 
-The model can hand a task to a sub-agent, which has a context of its own and reports back, so a long search costs the conversation only its result. Up to six work at once. A sub-agent has the tools for its model but not `ask`, and its commands go through the same permissions, hooks and limits as the model's own. What it does shows under its task, and a click opens it.
+The model can hand a task to a sub-agent, which has a context of its own and reports back, so a long search costs the conversation only its result. Up to six work at once. A sub-agent has the tools for its model but not `ask`, and its commands go through the same permissions, hooks and limits as the model's own. What it does shows under its task, and a click opens it. It is a session of its own in the tree: once it has given its result you can open it and go on with it by itself. Those that you never touch go to the archive when your next turn is over.
 
 A sub-agent can hand on parts of its task, three levels deep. `agent_depth` in the settings changes that: 1 keeps them from starting their own, and 5 is the most. The six places are shared by all levels, and one that only waits for its own takes none. Stopping the turn stops every level, and what all of them use counts toward the session and `most_credits`.
 

@@ -195,7 +195,7 @@ impl Core {
         }
     }
 
-    pub(super) fn push_mode(&self, fx: &mut Fx) {
+    pub fn push_mode(&self, fx: &mut Fx) {
         fx.events.push(Event::Mode {
             mode: self.mode,
             permissions: self.permissions,

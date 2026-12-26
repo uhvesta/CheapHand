@@ -27,7 +27,7 @@ fn ago(used: u64) -> String {
 }
 
 /// The end of a conversation, from the beginning of what somebody said.
-fn end_of(text: &str) -> &str {
+pub(crate) fn end_of(text: &str) -> &str {
     if text.len() <= END {
         return text;
     }
@@ -41,7 +41,8 @@ impl Hub {
         Here {
             id: id.to_owned(),
             working: l.working(),
-            asks: self.asks.values().any(|s| s == id || self.is_beside(s, id)),
+            asks: self.has_under(id, self.asks.values())
+                || self.asks.values().any(|s| self.is_beside(s, id)),
             failed: l.wrong && !l.working(),
         }
     }
@@ -86,6 +87,9 @@ impl Hub {
     /// Does what the agent of session `by` wants of another one.
     pub(crate) fn reach(&mut self, by: &str, mut e: Errand) {
         let call = e.call.clone();
+        if !e.text.trim().is_empty() {
+            self.opens_handed(&e.to);
+        }
         if !e.to.is_empty() && self.live.get(&e.to).is_some_and(|l| !l.open()) {
             // It still writes its files.
             return self.held.push((by.to_owned(), e));
@@ -107,7 +111,7 @@ impl Hub {
         self.tell(by, w);
     }
 
-    fn tell(&self, session: &str, w: Word) {
+    pub(crate) fn tell(&self, session: &str, w: Word) {
         if let Some(l) = self.live.get(session) {
             let _ = l.words.send(w);
         }
@@ -170,18 +174,14 @@ impl Hub {
 
     /// Gives a session a message, and opens it for that if it is closed.
     fn pass_on(&mut self, by: &str, e: Errand) -> Result<String, RpcError> {
-        if !self.live.contains_key(&e.to) {
-            let known = load_session(&self.s.home, &e.to);
-            let known = known.ok_or_else(|| RpcError::failed("That session is gone."))?;
-            let env = self.live.get(by).map(|l| l.env.clone());
-            self.launch(Start {
-                env: env.unwrap_or_default(),
-                cwd: known.cwd,
-                resume: e.to.clone(),
-                sessions: true,
-                ..Start::default()
-            })?;
+        if let Some(main) = self.above(&e.to).last() {
+            return Err(RpcError::failed(format!(
+                "It works for \"{}\", and its result goes there. Nothing was sent.",
+                self.title_of(main)
+            )));
         }
+        let env = self.live.get(by).map(|l| l.env.clone());
+        self.wake(&e.to, env)?;
         let title = self.title_of(&e.to);
         self.say_to(&e.to, by, e.text);
         Ok(format!(

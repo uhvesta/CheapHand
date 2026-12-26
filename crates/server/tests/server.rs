@@ -312,7 +312,7 @@ async fn a_folder_has_to_be_trusted() {
         .unwrap();
         assert_eq!(
             (info.trusted, info.has_files, info.skills.len()),
-            (trusted, true, 2 + usize::from(trusted))
+            (trusted, true, 3 + usize::from(trusted))
         );
         let id = f.client.open(&r.new_session()).await.unwrap().session;
         f.ready().await;

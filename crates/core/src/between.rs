@@ -29,6 +29,16 @@ pub struct Errand {
     pub progress: Option<Value>,
 }
 
+/// What a session's engine has for whoever runs it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Want {
+    Errand(Box<Errand>),
+    /// It let go of a session that worked for it, and another engine can go on with that.
+    Gone {
+        session: String,
+    },
+}
+
 /// What a session hears from others.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Word {
@@ -43,6 +53,10 @@ pub enum Word {
     Heard { text: String },
     /// What came of something that it did a moment ago. It is told at the next step.
     Came { text: String },
+    /// Something that its agent hears at once, in a turn of its own if there is none.
+    Says { text: String },
+    /// The user goes on by itself with this session, which worked for it.
+    Release { session: String },
     /// A message that another session's agent sent.
     Told {
         session: String,

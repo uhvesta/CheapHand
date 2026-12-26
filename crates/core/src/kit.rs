@@ -352,7 +352,7 @@ mod tests {
 
         c.trust(&root).unwrap();
         let k = Kit::gather(&c, &env, &root.join("sub"));
-        assert_eq!((k.skills.len(), k.mcp.len()), (3, 1));
+        assert_eq!((k.skills.len(), k.mcp.len()), (4, 1));
         let prompt = prompt_of(&c, &k);
         let at = |s: &str| {
             prompt

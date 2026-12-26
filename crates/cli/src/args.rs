@@ -290,6 +290,12 @@ pub(crate) enum SessionsChange {
         #[arg(long, value_name = "DAYS", conflicts_with = "id")]
         older: Option<u64>,
     },
+    /// For the agent of a session: put away what it handed off or started and no longer needs
+    Archive {
+        /// Its id or its title
+        #[arg(required = true)]
+        session: Vec<String>,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -354,7 +360,7 @@ pub(crate) enum PluginChange {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum OfIntents {
-    /// For the agent of a session: lay out a goal there as drafts, as the skill intents says
+    /// For the agent of a session: lay out a goal there as drafts, as the skill lay-out says
     Lay {
         /// - reads it from standard input
         #[arg(value_parser = ["-"])]
@@ -374,7 +380,7 @@ pub(crate) fn words(argv: impl IntoIterator<Item = String>) -> Vec<String> {
     const OF_SKILLS: [&str; 6] = ["list", "add", "update", "remove", "on", "off"];
     let own = |a: &str, b: &str| {
         b.starts_with('-')
-            || (a == "sessions" && b == "remove")
+            || (a == "sessions" && matches!(b, "remove" | "archive"))
             || (a == "skills" && OF_SKILLS.contains(&b))
     };
     if two.is_some_and(|(a, b)| ALONE.contains(&a.as_str()) && !own(a, b)) {

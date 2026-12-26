@@ -20,7 +20,7 @@ use crate::store::{ABOUT, now_ms, session_dir};
 pub const SENDS: &str = "CHEAPHAND_SENDS";
 
 const NAME: &str = "send-review";
-const TREE: &str = "intents";
+const TREE: &str = "lay-out";
 /// How the files end with what is laid out under a session.
 const TREES: &str = "tree";
 #[cfg(test)]

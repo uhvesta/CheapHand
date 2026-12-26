@@ -6,7 +6,7 @@ use cheaphand_protocol::{Event, Keep, Verdict};
 use serde_json::Value;
 
 use super::Engine;
-use crate::between::{Errand, Word};
+use crate::between::{Errand, Want, Word};
 use crate::core::{AgentSpec, JobDone};
 
 impl Engine {
@@ -31,7 +31,7 @@ impl Engine {
             progress: None,
         };
         self.errands.push(spec);
-        let _ = self.wants.send(e);
+        let _ = self.wants.send(Want::Errand(Box::new(e)));
     }
 
     /// Passes on how far the agent says it is with its intent.
@@ -40,11 +40,11 @@ impl Engine {
             call: call.clone(),
             ..AgentSpec::default()
         });
-        let _ = self.wants.send(Errand {
+        let _ = self.wants.send(Want::Errand(Box::new(Errand {
             call,
             progress: Some(said),
             ..Errand::default()
-        });
+        })));
     }
 
     pub(super) async fn word(&mut self, w: Word) {
@@ -64,6 +64,7 @@ impl Engine {
                         call,
                         child: session,
                         title,
+                        handed: false,
                     });
                 }
                 let d = JobDone {
@@ -83,6 +84,8 @@ impl Engine {
             Word::Came { text } => {
                 self.with_core(|c, _, fx| c.came(text, fx)).await;
             }
+            Word::Says { text } => self.with_core(|c, now, fx| c.hear(text, now, fx)).await,
+            Word::Release { session } => self.release(session),
             Word::Told {
                 session,
                 title,

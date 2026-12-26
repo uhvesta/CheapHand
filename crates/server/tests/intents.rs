@@ -135,13 +135,26 @@ impl Front {
         }
     }
 
+    /// Until the turn of this session is over.
+    async fn over(&mut self, session: &str) {
+        loop {
+            let got = timeout(Duration::from_secs(30), self.events.recv()).await;
+            let Ok(Some((of, h))) = got else {
+                panic!("it never came")
+            };
+            if of == session && h.agent.is_none() && matches!(h.event, Event::Idle { .. }) {
+                return;
+            }
+        }
+    }
+
     async fn turn(&mut self, session: &str, text: &str) {
         let c = Command::Prompt {
             text: text.into(),
             queue: false,
         };
         self.client.command(session, &c).await.unwrap();
-        self.event(|e| matches!(e, Event::Idle { .. })).await;
+        self.over(session).await;
     }
 
     /// Has what was found out in a session made into its intent.
@@ -151,7 +164,7 @@ impl Front {
             args: String::new(),
         };
         self.client.command(session, &c).await.unwrap();
-        self.event(|e| matches!(e, Event::Idle { .. })).await;
+        self.over(session).await;
     }
 }
 

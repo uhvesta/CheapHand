@@ -355,6 +355,7 @@ fn list(
             from: s.origin.from,
             how: s.origin.how,
             at: s.origin.at,
+            call: s.origin.call,
             left: left.contains(&s.id),
             open: here.is_some(),
             working: here.is_some_and(|h| h.working),

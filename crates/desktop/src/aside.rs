@@ -10,7 +10,7 @@ use cheaphand_view::intents::IntentAsk;
 use cheaphand_view::{Body, Chat, Entry};
 use serde_json::Value;
 
-use crate::beside::{Stands, What};
+use crate::beside::Stands;
 use crate::changes::Changes;
 use crate::desk::{Action, Desk, Do, Talk};
 use crate::intents::Deed;
@@ -766,7 +766,7 @@ impl Desk {
                             hint: hint.to_owned(),
                             icon: "",
                             group: Some(group),
-                            go: vec![Action::Beside(Some(What::Agent(k.call.clone())))],
+                            go: vec![self.to_handed(&k.call)],
                         }
                     })
                     .collect()

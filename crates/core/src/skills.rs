@@ -65,7 +65,7 @@ const COME: [(&str, &str); 3] = [
         "send-review",
         include_str!("../skills/send-review/SKILL.md"),
     ),
-    ("intents", include_str!("../skills/intents/SKILL.md")),
+    ("lay-out", include_str!("../skills/lay-out/SKILL.md")),
     (INTENT, INTENT_TEXT),
 ];
 /// Beside such a skill, what it said when it was written there.
@@ -315,7 +315,7 @@ mod tests {
         // One of an earlier version, from before it was known how it came.
         write(&at("send-review"), "old");
         let all = own_skills(home);
-        assert_eq!(all.len(), 2);
+        assert_eq!(all.len(), 3);
         assert_eq!(fs::read_to_string(at("send-review")).unwrap(), COME[0].1);
         let intent = all.iter().find(|s| s.name == INTENT).unwrap();
         assert!(intent.named && !intent.told, "only the user starts it");

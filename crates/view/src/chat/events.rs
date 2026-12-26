@@ -411,10 +411,13 @@ impl Chat {
                 self.is_ready();
             }
             Event::Sessions | Event::Settings | Event::Intents => {}
+            // It shows as a sub-agent.
+            Event::Child { handed: true, .. } => {}
             Event::Child {
                 call,
                 child: session,
                 title,
+                ..
             } => {
                 let is = |c: &Call| c.session.as_ref().is_some_and(|m| m.id == session);
                 let new = !self.entries.iter().filter_map(Entry::call).any(is);

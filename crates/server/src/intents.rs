@@ -6,6 +6,7 @@ mod keeper;
 mod old;
 mod words;
 
+use std::iter::once;
 use std::path::{Path, PathBuf};
 
 use cheaphand_core::{
@@ -742,6 +743,13 @@ impl Hub {
             false if main => self.mind_landing(session, &h.event),
             false => {}
         }
+        // One that works on its intent waits as long as something waits that it handed off.
+        let above = self.above(session).pop();
+        if let Some(a) = above.filter(|a| self.intents.all().of(a).is_some()) {
+            let agent = Some(String::new());
+            let event = h.event.clone();
+            self.mind_intent(&a, &Happened { agent, event });
+        }
     }
 
     fn settled(&mut self, over: impl Fn(&Wait) -> bool) {
@@ -830,7 +838,8 @@ impl Hub {
                 }
             }
             _ => {
-                let first = self.waits.iter().find(|w| w.session == id);
+                let mut waits = self.waits.iter();
+                let first = waits.find(|w| self.has_under(id, once(&w.session)));
                 let why = first.map(|w| w.why.clone());
                 if was_at_work && (why.is_some() || waited) {
                     let stage = match why {
@@ -884,7 +893,9 @@ impl Hub {
 
     /// The tree and what waits in open sessions, for whoever asks. The rest is read from the files.
     fn seen_intents(&self) -> Task {
-        let waits = self.waits.iter().filter(|w| !self.is_looked_at(&w.session));
+        let seen =
+            |s: &str| self.is_looked_at(s) || self.above(s).iter().any(|a| self.is_looked_at(a));
+        let waits = self.waits.iter().filter(|w| !seen(&w.session));
         let waits = waits.map(|w| {
             let beside = self.live.get(&w.session).and_then(|l| l.beside.clone());
             let main = beside.map_or_else(|| w.session.clone(), |b| b.0);

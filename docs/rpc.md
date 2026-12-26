@@ -122,7 +122,7 @@ Any number of sessions can be open, each with its own runtime process. A client 
 
 | Method | Parameters | Result |
 |---|---|---|
-| `session.list` | `cwd` (optional), or `beside` (a session's id: the chats beside that one, which no other list has). With `elsewhere` true it has the sessions of Copilot CLI too | `sessions`, latest first: `id`, `cwd`, `title`, `model`, `used` and `created` (milliseconds of Unix time; `created` is 0 where nobody wrote it down), `ago` (milliseconds), `open`, `working`, and for one made from another `from` (its id), `how` (`fork` or `rewind`) and `at` (the message it stops before). `left` marks one that a rewind left. One of Copilot CLI's has `kept_by`, and a copy of one has `how` `copilot`. `unreadable` is how many of Copilot CLI's couldn't be read |
+| `session.list` | `cwd` (optional), or `beside` (a session's id: the chats beside that one, which no other list has). With `elsewhere` true it has the sessions of Copilot CLI too | `sessions`, latest first: `id`, `cwd`, `title`, `model`, `used` and `created` (milliseconds of Unix time; `created` is 0 where nobody wrote it down), `ago` (milliseconds), `open`, `working`, and for one made from another `from` (its id), `how` (`fork`, `rewind`, `agent` or `handed`) and `at` (the message it stops before). For one that was `handed` off, `call` is the call that did. `left` marks one that a rewind left. One of Copilot CLI's has `kept_by`, and a copy of one has `how` `copilot`. `unreadable` is how many of Copilot CLI's couldn't be read |
 | `session.delete` | `sessions`, a list of ids and optionally `force` | Deletes them with all that was said in them, and with the folder that was made for them once nobody else works there. Without `force` it says no, and what would be lost, if something in that folder is nowhere else. One that is at work or that somebody else has open can't be |
 | `session.losses` | `sessions` | `folders`: those that would go with them, and `losses`: what is in them and nowhere else |
 | `session.archive` | `session`, `on` (default true), `force` | `sessions`: all that were put away with it, or came back. Nothing is done, and `busy` has their titles, if some are at work or wait for an answer and there is no `force` |
@@ -255,7 +255,7 @@ Each is a notification `event`, whose `params` have `session` and `event`, the n
 
 **What was used.** A tally has `requests`, `untold` (how many of them had no cost told), the tokens `input`, `output` and `cached` (of the input), and `nano`, billionths of an AI credit. What isn't there is 0. Where all requests are untold there is no cost to show, and it isn't 0. In a list its fields stand beside the others.
 
-**Sub-agents.** An event with a field `agent` is a sub-agent's: `tool_start`, `permission` and the rest mean the same, one level down. `agent` is the `id` of the `tool_start` with the tool `agent` that began it, so a front end can show its work there. That `tool_start` may itself have an `agent`: a sub-agent that `agent_depth` lets start others, to any level, and each ends before the one that began it. Its questions are answered with `session.answer` like any other. The output of its commands isn't replayed to a client that joins later.
+**Sub-agents.** An event with a field `agent` is a sub-agent's: `tool_start`, `permission` and the rest mean the same, one level down. `agent` is the `id` of the `tool_start` with the tool `agent` that began it, so a front end can show its work there. That `tool_start` may itself have an `agent`: a sub-agent that `agent_depth` lets start others, to any level, and each ends before the one that began it. It is also a session of its own ([below](#sub-agents-and-other-sessions)). Its questions are answered with `session.answer` like any other. The output of its commands isn't replayed to a client that joins later.
 
 ## Errors
 
@@ -265,15 +265,30 @@ In Rust, the crate `cheaphand-client` is a client, `cheaphand-protocol` has ever
 
 ## Sub-agents and other sessions
 
-The model's tool `agent` starts a sub-agent, which belongs to the session: all it does comes there
-with `agent`, the id of the call.
+The model's tool `agent` hands something off to a sub-agent. That is a session of its own, which
+stands under the one that handed it off (`how` is `handed`), and works on that one's engine until it
+has given its result. `child {call, child, title, handed: true}` says which session a call began.
+
+All it does comes to the session that handed it off with `agent`, the id of the call:
 
 - `session.say {agent, text}`: to a sub-agent. While it works it hears it at its next step;
   afterwards it goes on with its conversation, and whoever started it isn't told.
-- `session.report {agent}`: tells whoever started it what the sub-agent said last.
+- `session.report {agent}`: tells whoever started it what the sub-agent said last. With the
+  sub-agent's own id as `session`, no `agent` is needed.
 - `session.halt {agent}`: stops it, and those under it.
 
-Sessions are independent of each other, and their place in the tree (`about.parent`) connects
+It can also be opened by its own id, and then the same comes without `agent`. While it works,
+`session.prompt` there is a message at its next step, `session.abort` stops it, and
+`session.answer` answers what it asks. Anything else is refused until it is done. One that has given
+its result goes on by itself, as any session does, once somebody opens it or writes in it: a client
+that watched it work gets `stopped` and `unheard`, and opens it again.
+
+One that nobody but agents ever used goes to the archive once the next turn that its parent's user
+began is over, and is deleted with its parent. `about.wrote` says that the user wrote in one, and that
+keeps it. An agent can put away what it handed off or started with `cheaphand sessions archive`,
+which says why if that isn't possible.
+
+Other sessions are independent of each other, and their place in the tree (`about.parent`) connects
 nothing. `session.open` with `parent` makes an empty one under that session, and without `cwd` it
 works in the same folder. When its user asks for it, the agent can also start a session, tell one
 something or read one, with `session` in the tool `agent`. Each time that is a `permission` with

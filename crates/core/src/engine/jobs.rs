@@ -177,7 +177,10 @@ impl Engine {
             return self.finish(who, &spec, d).await;
         }
         let home = &self.core.opts.home;
-        let dir = session_dir(home, &self.core.session);
+        let (dir, own) = (
+            session_dir(home, &self.core.session),
+            session_dir(home, who),
+        );
         let _ = std::fs::create_dir_all(&dir);
         self.count += 1;
         let job = self.count;
@@ -196,7 +199,7 @@ impl Engine {
         }
         let sandbox = self.c.sandbox.then(|| Sandbox {
             home: self.c.home.clone(),
-            roots: [roots, vec![dir]].concat(),
+            roots: [roots, vec![dir, own]].concat(),
             network: self.c.sandbox_network,
         });
         let (control, orders) = mpsc::unbounded_channel();
@@ -205,10 +208,11 @@ impl Engine {
             _ => Default::default(),
         };
         if matches!(spec.runner, Runner::Model) {
-            let to = sends_of(&self.c.home, &self.core.session);
+            // What a sub-agent sends for review is its own: it is a session too.
+            let to = sends_of(&self.c.home, who);
             vars.push((SENDS.to_owned(), to.display().to_string()));
             // What it writes with review-base's own program is marked as this session's.
-            vars.push((SESSION.to_owned(), self.core.session.clone()));
+            vars.push((SESSION.to_owned(), who.to_owned()));
         }
         let work = Job {
             command: match spec.runner {
@@ -256,8 +260,8 @@ impl Engine {
         // The sandbox is for commands, and this is none, so its limits are looked at here.
         let roots = self.c.sandbox.then(|| {
             let main = &self.core;
-            let dir = session_dir(&main.opts.home, &main.session);
-            [main.ground.roots.clone(), vec![dir], temporary()].concat()
+            let own = [&main.session, who].map(|id| session_dir(&main.opts.home, id));
+            [main.ground.roots.clone(), own.to_vec(), temporary()].concat()
         });
         self.count += 1;
         let job = self.count;
