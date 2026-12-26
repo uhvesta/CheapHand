@@ -1,6 +1,6 @@
 //! The core driven with plain data, as the runtime and a user would.
 
-use cheaphand_protocol::{Decision, GoalState};
+use cheaphand_protocol::{Decision, GoalState, Way};
 
 use super::*;
 use crate::runtime::CantOpen;
@@ -373,6 +373,59 @@ fn a_turn_that_cant_be_written_down_ends_and_retry_goes_on() {
     p.event("session.idle", json!({"aborted": true}));
     assert!(p.events.contains(&Event::Idle { aborted: false }));
     assert!(p.sent().contains("look before you do anything again"));
+
+    // It is told once only, and what is said meanwhile waits for the room.
+    p.event("session.idle", json!({}));
+    let dir = p.core.opts.home.join("gone");
+    let why = format!(
+        "Failed to persist session events: Failed to append to JSONL file {}/events.jsonl: No space left on device (os error 28)",
+        dir.display()
+    );
+    p.event(
+        "session.error",
+        json!({"errorType": "persistence", "message": why}),
+    );
+    p.say("more");
+    assert!(p.nothing_sent());
+    let full = p.last(|e| matches!(e, Event::Error { .. }));
+    assert!(matches!(full, Event::Error { text, .. } if text.contains("Nothing was sent")));
+    std::fs::create_dir(&dir).unwrap();
+    p.tell(Command::Retry);
+    assert_eq!(p.sent(), "more");
+}
+
+#[test]
+fn a_session_whose_last_turn_was_cut_off_says_so_and_goes_on() {
+    let said = json!({"type": "user.message", "id": "u", "data": {"content": "go"}});
+    let bash = json!({"type": "assistant.message", "id": "a", "data": {"content": "", "toolRequests": [{"toolCallId": "c", "name": "bash", "arguments": {}}]}});
+    let done = json!({"type": "assistant.message", "id": "b", "data": {"content": "done"}});
+    let stopped = json!({"type": "abort", "id": "x", "data": {}});
+    let resumed = |events: Value| {
+        let mut p = Play::new(|_| {});
+        let mut core = Core::new(p.core.opts.clone(), "s".into(), true);
+        core.ground = p.core.ground.clone();
+        p.core = core;
+        p.calls.clear();
+        p.events.clear();
+        p.act(|c, _, fx| c.start(fx));
+        opened(&mut p, "byok/m");
+        p.reply(|a| *a == Ask::History, json!({"events": events}));
+        p.reply(|a| matches!(a, Ask::Tools { .. }), json!({}));
+        p.reply(|a| matches!(a, Ask::Room { .. }), json!({}));
+        p
+    };
+    let cut = |p: &Play| {
+        let retry = |e: &Event| matches!(e, Event::Error { way, .. } if *way == Way::Retry);
+        p.events.iter().any(retry)
+    };
+    let mut p = resumed(json!([said, bash]));
+    assert!(cut(&p));
+    p.tell(Command::Retry);
+    assert!(p.sent().contains("look before you do anything again"));
+    assert!(cut(&resumed(json!([said]))));
+    for whole in [json!([said, bash, done]), json!([said, bash, stopped])] {
+        assert!(!cut(&resumed(whole)));
+    }
 }
 
 #[test]

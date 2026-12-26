@@ -45,7 +45,7 @@ use crate::prompt::{Prompts, tokens_of};
 use crate::rules::{Ground, Rules};
 use crate::runtime::sees;
 use crate::spending::{Charge, For, Ledger};
-use crate::store::{no_way_in, session_dir};
+use crate::store::{no_way_in, room_in, session_dir};
 use crate::text::{count, duration, first_line, images_in, next_paste, without_pastes};
 use crate::toolset::{Doer, Toolset};
 use crate::transcript::{Item, encode};
@@ -488,6 +488,11 @@ pub(crate) struct Core {
     unsent: Option<String>,
     /// It goes on from an error as soon as it is open.
     again: bool,
+    /// The folder that the runtime can't write the conversation to, and why. It says so once, and
+    /// the next turn that runs something would hang.
+    unkept: Option<(PathBuf, String)>,
+    /// It was read back, and its last turn never came to an answer.
+    unfinished: bool,
     last_answer: String,
 }
 
@@ -948,9 +953,16 @@ impl Core {
         });
     }
 
-    /// Whether the session's folder is gone, and then says so. One that was made for the session
+    /// Whether the session's folder is gone, or the conversation can't be kept, and then says so. One that was made for the session
     /// is made again.
     fn place_gone(&self, fx: &mut Fx) -> bool {
+        if let Some((dir, why)) = &self.unkept
+            && room_in(dir).is_err()
+        {
+            let text = format!("{why}\nNothing was sent. Go on with /retry after that.");
+            fx.failed(text, Way::Retry);
+            return true;
+        }
         let cwd = &self.ground.cwd;
         let why = match no_way_in(cwd) {
             Some(why) if !self.opts.child => why,
@@ -1052,6 +1064,12 @@ impl Core {
         // A message is a way on too.
         if std::mem::take(&mut self.again) && self.waiting.is_empty() {
             return self.retry(now, fx);
+        }
+        if std::mem::take(&mut self.unfinished) && self.waiting.is_empty() && !self.opts.child {
+            fx.failed(
+                "The last turn wasn't finished.\nGo on with /retry.",
+                Way::Retry,
+            );
         }
         for t in std::mem::take(&mut self.waiting) {
             self.send(&t, now, fx);

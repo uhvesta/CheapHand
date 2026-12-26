@@ -1,5 +1,7 @@
 //! What the runtime says happens in the session.
 
+use std::path::{Path, PathBuf};
+
 use cheaphand_protocol::{Event, McpServer, Point, Way};
 use serde_json::{Value, json};
 
@@ -205,6 +207,13 @@ fn plain(message: &str, status: u64) -> String {
     }
 }
 
+/// Where the runtime couldn't write the conversation, and why.
+fn unkept(message: &str) -> Option<(PathBuf, String)> {
+    let (_, at) = message.split_once("JSONL file ")?;
+    let file = Path::new(at.split(": ").next()?);
+    Some((file.parent()?.to_owned(), plain(message, 0)))
+}
+
 /// What went wrong with the model, and what the user can do about it.
 pub(super) fn explain(data: &Value, opts: &CoreOptions) -> (String, Way) {
     let (kind, code, status) = (
@@ -404,6 +413,7 @@ impl Core {
                     return fx.events.push(pill);
                 }
                 let text = said(data.text("content"));
+                self.unfinished |= !text.is_empty();
                 if let Some((title, text)) = crate::between::read_from_other(&text) {
                     fx.events.push(Event::Told {
                         from: String::new(),
@@ -438,7 +448,16 @@ impl Core {
                     None => tool_start(data),
                 });
             }
-            _ => show(kind, data, fx),
+            _ => {
+                match kind {
+                    "assistant.message" => {
+                        self.unfinished = !data.list("toolRequests").is_empty();
+                    }
+                    "abort" => self.unfinished = false,
+                    _ => {}
+                }
+                show(kind, data, fx)
+            }
         }
     }
 
@@ -523,11 +542,15 @@ impl Core {
                 let (text, way) = explain(data, &self.opts);
                 fx.failed(text, way);
                 // The runtime would leave the turn hanging, and all that is said to it after that.
-                if data.text("errorType") == "persistence" && self.running && !self.stopping {
-                    fx.kill = true;
-                    fx.call("session.abort", self.of(json!({})), Ask::Other);
+                if data.text("errorType") == "persistence" {
+                    self.unkept = unkept(data.text("message"));
+                    if self.running && !self.stopping {
+                        fx.kill = true;
+                        fx.call("session.abort", self.of(json!({})), Ask::Other);
+                    }
                 }
             }
+            "session.info" if data.text("infoType") == "persistence" => self.unkept = None,
             "assistant.turn_retry" => {
                 // What it wrote so far comes again, from the beginning.
                 if std::mem::take(&mut self.writing) {

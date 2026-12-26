@@ -138,6 +138,8 @@ impl Outcome {
     fn take(&mut self, e: &Event) -> bool {
         match e {
             Event::Ready { .. } => self.ready = true,
+            // What was wrong before is over.
+            Event::Busy => self.why.clear(),
             Event::Answer { text } if self.ready => {
                 self.answer.clone_from(text);
                 self.turns += 1;
