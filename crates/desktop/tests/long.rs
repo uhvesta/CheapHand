@@ -54,6 +54,16 @@ fn parts_look_like_one() {
     }
 }
 
+/// What is found shows, however long the answer is that has it.
+#[test]
+fn words_are_found_in_their_part() {
+    let mut s = told(&long());
+    s.write("/find w5b");
+    s.press("enter");
+    s.calm();
+    s.check("found-in-long");
+}
+
 #[test]
 fn what_is_marked_across_parts_is_copied() {
     let copied = |t: &str| {

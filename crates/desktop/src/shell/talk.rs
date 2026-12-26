@@ -85,8 +85,8 @@ pub(super) struct Pane {
     parts: HashMap<u64, (u64, Vec<Part>)>,
     pub texts: HashMap<(u64, usize), Kept>,
     drawn: u64,
-    /// The entry that was looked for last.
-    pub sought: Option<u64>,
+    /// The entry that was looked for last, and the part of it.
+    pub sought: Option<(u64, usize)>,
     /// The one with the line over it that says what is new.
     news: Option<u64>,
     /// What has the keys when they are at a block, by the key of its entry, and when it was last
@@ -360,15 +360,31 @@ impl Pane {
         }
     }
 
+    /// Which part of an entry has the words for the `nth` time, counted from 0.
+    fn part_with(&self, e: &Entry, words: &str, nth: usize) -> usize {
+        let (Body::Answer(t), Some((_, parts))) = (&e.body, self.parts.get(&e.key)) else {
+            return 0;
+        };
+        let mut before = 0;
+        let has = |p: &Part| {
+            before += t[p.range.clone()].to_lowercase().matches(words).count();
+            before > nth
+        };
+        parts.iter().position(has).unwrap_or(0)
+    }
+
     /// Brings what was found, or is to be shown, into view.
     pub fn show_place(&mut self, c: &Chat) {
         let at = c.found.map(|f| f.entry).or(c.reveal);
         let Some(at) = at.filter(|at| *at < c.entries.len()) else {
             return;
         };
-        self.sought = c.found.map(|f| c.entries[f.entry].key);
+        let part = c.found.map_or(0, |f| {
+            self.part_with(&c.entries[at], c.words_sought(), f.nth)
+        });
+        self.sought = c.found.map(|f| (c.entries[f.entry].key, part));
         let news = c.news() == Some(c.entries[at].key);
-        let Some(item_ix) = self.items.iter().position(|i| i.at == at) else {
+        let Some(item_ix) = self.items.iter().position(|i| (i.at, i.part) == (at, part)) else {
             return;
         };
         self.list.scroll_to(ListOffset {

@@ -213,7 +213,7 @@ impl Shell {
                 _ if near => 2.,
                 _ => 14.,
             };
-            let sought = self.panes.get(&front).and_then(|p| p.sought) == Some(e.key);
+            let sought = self.panes.get(&front).and_then(|p| p.sought) == Some((e.key, part));
             let l = self.look;
             div()
                 .w_full()
