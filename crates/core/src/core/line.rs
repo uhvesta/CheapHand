@@ -606,6 +606,20 @@ impl Core {
         self.line.held = false;
     }
 
+    /// What the model is to hear with the next message if the session ends now: that it came from
+    /// another machine, and what the user said that is held.
+    pub fn untold(&self) -> String {
+        let held = self.line.all.iter().filter(|_| self.line.held);
+        let held = held.filter_map(Waiting::say).filter(|s| s.is_own());
+        let mut out = self.came.clone();
+        for s in held {
+            let gap = if out.is_empty() { "" } else { "\n\n" };
+            let text = s.whole(|p| &p.text);
+            out += &format!("{gap}The user said this before, and you haven't read it: {text}");
+        }
+        out
+    }
+
     /// The user's message, or one that came by itself, begins a turn or goes along with one.
     fn enter(&mut self, s: &Say, now: u64, fx: &mut Fx) {
         let text = s.whole(|p| &p.text);

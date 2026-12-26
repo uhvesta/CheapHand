@@ -1249,7 +1249,7 @@ impl Engine {
             created: self.created,
             named: core.named,
             hears: core.hears.clone(),
-            came: core.came.clone(),
+            came: core.untold(),
             agent: self.agent.clone(),
             profile: core.profile_name().to_owned(),
             origin: self.origin.clone(),
