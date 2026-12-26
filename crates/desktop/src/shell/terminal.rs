@@ -98,7 +98,18 @@ impl Shell {
         self.typing(Typing::Keys(bytes), window, cx);
     }
 
-    fn copy_marked(&self, cx: &mut Context<Self>) {
+    /// Marks all that the terminal shows.
+    pub(super) fn mark_terminal(&mut self, cx: &mut Context<Self>) {
+        let size = self
+            .store
+            .with_state(|d| d.terminal_in_view().map(|t| t.screen.columns_and_rows()));
+        if let Some((columns, rows)) = size {
+            self.terminal.marked = Some([(0, 0), (rows.saturating_sub(1), columns)]);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn copy_marked(&self, cx: &mut Context<Self>) {
         let text = self.marked_text();
         if !text.is_empty() {
             cx.write_to_clipboard(ClipboardItem::new_string(text));

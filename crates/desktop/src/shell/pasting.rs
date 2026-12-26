@@ -429,20 +429,19 @@ impl Shell {
                         t.split_once('\n').map_or((&*t, None), |x| (x.0, Some(x.1)));
                     if !first.trim().is_empty() {
                         let first = first.trim_matches(' ').to_owned();
-                        line.push(text(("said", key * 1000 + n), first, l.text).into_any_element());
+                        line.push(text(&self.marks, first, l.text).into_any_element());
                     }
                     let Some(rest) = rest else { continue };
                     ends(&mut line, &mut out);
                     let (middle, last) = rest.rsplit_once('\n').unwrap_or(("", rest));
                     n += 1;
                     if !middle.is_empty() {
-                        let id = ("said", key * 1000 + n);
-                        out.push(text(id, middle.to_owned(), l.text).into_any_element());
+                        out.push(text(&self.marks, middle.to_owned(), l.text).into_any_element());
                     }
                     n += 1;
                     if !last.trim().is_empty() {
                         let last = last.trim_matches(' ').to_owned();
-                        line.push(text(("said", key * 1000 + n), last, l.text).into_any_element());
+                        line.push(text(&self.marks, last, l.text).into_any_element());
                     }
                 }
                 Some(name) => {
@@ -461,7 +460,7 @@ impl Shell {
                     );
                     if open {
                         ends(&mut line, &mut out);
-                        out.push(self.pasted_text(key * 1000 + n, t));
+                        out.push(self.pasted_text(t));
                     }
                 }
             }
@@ -475,7 +474,7 @@ impl Shell {
             .into_any_element()
     }
 
-    fn pasted_text(&self, id: u64, t: &str) -> AnyElement {
+    fn pasted_text(&self, t: &str) -> AnyElement {
         let l = self.look;
         let t = t.trim_end_matches('\n');
         let some = t.match_indices('\n').nth(MOST - 1);
@@ -493,7 +492,7 @@ impl Shell {
             .pl(px(12.))
             .border_l_2()
             .border_color(l.accent.opacity(0.25))
-            .child(mono(("pasted", id), clean(some).into_owned(), l.quiet))
+            .child(mono(&self.marks, clean(some).into_owned(), l.quiet))
             .children(more)
             .into_any_element()
     }

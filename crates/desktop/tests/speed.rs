@@ -110,6 +110,36 @@ fn a_long_session() {
     r.each("the panel, open and shut", &mut s, 20, 100., |s, _| {
         s.send(Action::Panel)
     });
+    // From a place in it up to another, and all of it.
+    s.scroll(400.);
+    s.draw();
+    s.drag_on((400., 200.), (500., 220.), |s| {
+        r.each("marking with the mouse", s, 60, 16., |s, i| {
+            s.pull(500., 220. + 6. * i as f32);
+        });
+    });
+    s.click(600., 300.);
+    let with = |key| {
+        if cfg!(target_os = "macos") {
+            ["cmd-a", "cmd-c"][key]
+        } else {
+            ["ctrl-a", "ctrl-c"][key]
+        }
+    };
+    r.each("marking 10,000 entries", &mut s, 20, 16., |s, _| {
+        s.press(with(0))
+    });
+    r.each(
+        "a step of the wheel with all marked",
+        &mut s,
+        100,
+        12.,
+        |s, _| s.scroll(3.),
+    );
+    let from = Instant::now();
+    s.press(with(1));
+    r.time("copying 10,000 entries", from.elapsed(), 1500.);
+    assert!(s.copied().len() > 500_000, "{}", s.copied().len());
     r.over();
 }
 

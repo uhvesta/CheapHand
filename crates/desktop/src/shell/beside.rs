@@ -7,10 +7,12 @@ use gpui::base::{Scrollbar, Textarea};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Focusable, FontWeight, SharedString, Window, div, list, px};
 
+use super::copying::talk_area;
 use super::reach::Reach as _;
 use super::{Shell, icon};
 use crate::beside::{Beside, Stands, What};
 use crate::desk::{Action, Do, Talk};
+use crate::marks::Scroll;
 
 impl Shell {
     #[allow(
@@ -183,7 +185,12 @@ impl Shell {
                 .relative()
                 .flex_1()
                 .min_h_0()
-                .child(list(state, entries).size_full())
+                .child(self.markable(
+                    talk_area(b.id),
+                    Scroll::List(state.clone()),
+                    list(state, entries).size_full(),
+                    cx,
+                ))
                 .child(bar);
             // What it has to say for a moment, or while it can't be asked anything.
             let says = b.chat.flashed().is_some() || b.chat.compacting;
