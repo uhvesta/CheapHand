@@ -1385,3 +1385,31 @@ fn the_chat_of_an_intent_stays_with_it() {
     assert!(!t.p.is_open());
     assert_eq!(t.both.main.chat.session, "release notes");
 }
+
+#[test]
+fn nothing_that_was_written_is_lost_by_one_key() {
+    let mut t = T::shop();
+    t.go_to("Coupon codes");
+    t.press(KeyCode::Char('e'));
+    // What is as it was is left at once.
+    t.press(KeyCode::Esc);
+    assert!(t.p.entry.is_none());
+    t.press(KeyCode::Char('e'));
+    t.write(" and more");
+    t.press(KeyCode::Esc);
+    assert!(t.has("Esc again leaves it") && t.has("and more"));
+    t.write("!");
+    t.press(KeyCode::Esc);
+    assert!(t.p.entry.is_some(), "it is another text by now");
+    t.press(KeyCode::Esc);
+    assert!(t.p.entry.is_none() && t.p.view == View::Tree);
+    // What was begun in a chat is there again when that is.
+    t.press(KeyCode::Enter);
+    t.write("not sent yet");
+    t.key(KeyCode::Char('x'), CTRL);
+    t.press(KeyCode::Char('o'));
+    t.press(KeyCode::Esc);
+    assert_eq!(t.p.view, View::Tree);
+    t.press(KeyCode::Enter);
+    assert!(t.has("not sent yet"));
+}

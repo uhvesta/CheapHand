@@ -136,6 +136,8 @@ pub(crate) struct Planner {
     /// The session whose chat is wanted, and a review to show in it.
     wanted: Option<(String, Option<Attachment>)>,
     talks: u64,
+    /// What was written in chats and not sent, by their sessions.
+    drafts: BTreeMap<String, String>,
     /// The chat was to begin anew, and is shown again as it is.
     stays: bool,
     /// The keys go to the chat, and not to what stands beside it.
@@ -200,6 +202,7 @@ impl Planner {
             cut: false,
             seen: Seen::default(),
             talks: 0,
+            drafts: BTreeMap::new(),
             stays: false,
             at_chat: false,
             entry: None,
@@ -408,9 +411,12 @@ impl Planner {
     fn drop_talk(&mut self) {
         self.wanted = None;
         self.at_chat = false;
-        if let Some(t) = self.talk.take()
-            && !t.screen.chat.session.is_empty()
-        {
+        let Some(t) = self.talk.take() else { return };
+        let text = t.screen.chat.message().into_owned();
+        if !text.trim().is_empty() {
+            self.drafts.insert(t.session, text);
+        }
+        if !t.screen.chat.session.is_empty() {
             self.leave(t.number, t.screen.chat.session.clone());
         }
     }
@@ -451,6 +457,8 @@ impl Planner {
         // It takes the place of one that lost its connection.
         if let Some(had) = &self.talk {
             screen.fill(&had.screen.chat.message());
+        } else if let Some(text) = self.drafts.remove(&session) {
+            screen.fill(&text);
         }
         if std::mem::take(&mut self.stays) {
             let c = &mut screen.chat;
