@@ -20,8 +20,8 @@ mod spending;
 
 pub use brief::{Brief, Piece, steps_of};
 pub use chat::{
-    Chat, Effect, Goal, Leaving, Next, Notice, NoticeKind, Usage, Waiting, When, Which, app_link,
-    since,
+    Chat, EPOCH, Effect, Goal, Leaving, Next, Notice, NoticeKind, Usage, Waiting, When, Which,
+    app_link, since,
 };
 pub use code::{DiffPainter, MOST_CODE, Painted, Painter, Token, guess, highlight, lang_of};
 pub use commands::{Builtin, builtins};

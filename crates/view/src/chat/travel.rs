@@ -341,11 +341,15 @@ impl Chat {
             return;
         }
         let from = std::mem::take(&mut self.title);
+        let works = self.busy;
         // Others may still be watching the one that is left.
         self.leave_session();
         self.open(to);
         self.later = Some(match how {
             "fork" if self.is_beside() => "This is a copy of the chat. The other one is among the earlier ones, which /resume lists.".to_owned(),
+            "fork" if works => format!(
+                "This is a copy of the conversation as far as it had come. \"{from}\" goes on with its turn, and /go - goes back to it. Both work on the same files."
+            ),
             "fork" => format!(
                 "This is a copy of the conversation. \"{from}\" is as it was, and /resume goes back to it. Both work on the same files."
             ),

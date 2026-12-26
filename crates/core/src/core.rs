@@ -504,7 +504,7 @@ pub(crate) struct Core {
     withheld: Vec<Withheld>,
     stage: Stage,
     /// The conversation is being summarized between turns.
-    compacting: bool,
+    pub compacting: bool,
     /// The session or its model is new, and it isn't known yet how full the context is.
     sizing: bool,
     /// The context after the last summary, below which another would gain nothing.

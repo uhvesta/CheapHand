@@ -10,7 +10,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use cheaphand_client::{Fleet, Hush, News, Place, Said, Stop, Told, ssh_names};
 use cheaphand_protocol::{Haul, Take};
 use cheaphand_text::is_image;
-use cheaphand_view::Notice;
+use cheaphand_view::{EPOCH, Notice};
 use serde_json::Value;
 use tca::{BoxFuture, Sender};
 use tokio::runtime::Handle;
@@ -184,8 +184,7 @@ impl LiveDesktop {
 
 impl Desktop for LiveDesktop {
     fn now(&self) -> u64 {
-        // The first moment isn't 0, which stands for "never" here and there.
-        self.from.elapsed().as_millis() as u64 + 10_000
+        EPOCH + self.from.elapsed().as_millis() as u64
     }
 
     fn copy(&self, text: String) {

@@ -669,6 +669,7 @@ impl Desk {
         self.last += 1;
         self.shows += 1;
         let mut chat = Chat::new(cwd, &self.home_on(host), self.opening.clone());
+        chat.now = { self.talks.iter() }.map(|t| t.chat.now).max().unwrap_or(0);
         host.clone_into(&mut chat.host);
         if let Some(m) = self.machine_of(host).filter(|_| !self.is_up(host)) {
             chat.cut = Some(m.why.clone());

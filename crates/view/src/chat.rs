@@ -170,6 +170,9 @@ pub struct Goal {
 
 /// The title of the list of what was sent before.
 const EARLIER: &str = "Earlier messages";
+/// What the clock of a program shows as it starts, in milliseconds: so long ago can something have
+/// begun that is at work in a session which is opened now.
+pub const EPOCH: u64 = 30 * 24 * 3600 * 1000;
 /// How long a word at the edge of the window stays, in milliseconds.
 const FLASH: u64 = 3000;
 /// How long after a first Escape or Ctrl-C a second one counts with it.

@@ -12,7 +12,7 @@ use cheaphand_client::{
     open_app,
 };
 use cheaphand_protocol::{Haul, Leg, OpenSession, RpcError};
-use cheaphand_view::{Ask, CarryWish, Chat, Effect, HERE, History, Leaving, MachineWish};
+use cheaphand_view::{Ask, CarryWish, Chat, EPOCH, Effect, HERE, History, Leaving, MachineWish};
 use crossterm::cursor::{SetCursorStyle, Show};
 use crossterm::event::{
     DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste,
@@ -321,6 +321,7 @@ pub async fn run(mut st: Start) -> Result<Option<Left>, CantShow> {
     let theme = theme_of(&st.theme, st.own_ground, st.colorblind, background);
     give(theme.backdrop())?;
     let mut chat = Chat::new(&st.cwd, &st.user_home, st.opening.clone());
+    chat.now = EPOCH;
     chat.host = st.place.name();
     chat.clock = Some(st.clock);
     let said = history_of(&st.home, &mut chat);
@@ -540,7 +541,7 @@ impl App {
     }
 
     fn set_now(&mut self) {
-        let now = self.from.elapsed().as_millis() as u64;
+        let now = EPOCH + self.from.elapsed().as_millis() as u64;
         self.both.set_now(now);
         self.tree.set_now(now);
     }

@@ -2263,6 +2263,47 @@ async fn what_was_handed_off_goes_on_by_itself() {
 }
 
 /// The end of a session ends the work it handed off, and what was said there stays.
+/// The one that is copied doesn't notice, and the copy waits for its user.
+#[tokio::test]
+async fn a_session_is_forked_while_it_works() {
+    let w = world!(Script::new([
+        says("Noted."),
+        bash("echo half; sleep 3; echo whole"),
+        says("All done."),
+        says("I am the copy."),
+    ]));
+    let mut s = w.open().await;
+    s.turn("the word is plum").await;
+    s.say("go");
+    s.until(|e| matches!(e, Event::ToolOutput { .. })).await;
+    s.tell(Command::Fork { at: String::new() });
+    let to = match s.until(|e| matches!(e, Event::Moved { .. })).await.event {
+        Event::Moved { to, .. } => to,
+        _ => unreachable!(),
+    };
+    let mut copy = w
+        .open_with(Start {
+            resume: to,
+            ..w.begin()
+        })
+        .await;
+    s.idle().await;
+    let told = s.told();
+    assert!(
+        told.contains("whole") && told.contains("All done."),
+        "{told}"
+    );
+    assert!(!copy.told().contains("wasn't finished"), "{}", copy.told());
+    assert_eq!(w.model.asked().len(), 3, "the copy asks for nothing");
+    copy.turn("which word?").await;
+    let asked = w.model.asked().pop().unwrap().to_string();
+    assert!(
+        asked.contains("plum") && asked.contains("which word?"),
+        "{asked}"
+    );
+    assert!(!asked.contains("All done."), "{asked}");
+}
+
 #[tokio::test]
 async fn what_was_at_work_when_its_session_ended_can_go_on() {
     let w = world!(

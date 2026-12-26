@@ -625,7 +625,8 @@ impl Engine {
             profile: core.profile_name().to_owned(),
             origin: self.origin.copied(&core.session, b.rewind, at),
             owed: Default::default(),
-            unfinished: Some(b.at.is_empty() && core.is_unfinished()),
+            // A turn that runs goes on there, and isn't one to be tried again here.
+            unfinished: Some(b.at.is_empty() && !core.busy && core.is_unfinished()),
             damaged: None,
         };
         let _ = save_session(&core.opts.home, &info);
@@ -711,7 +712,13 @@ impl Engine {
             Command::Diff { turn, since } => return self.copy(What::Diff { turn, since }),
             _ => {}
         }
-        let why = if self.core.busy {
+        // A copy takes nothing away from the one that it is made of, which goes on.
+        let copies = matches!(c, Command::Fork { .. });
+        let why = if copies && self.core.compacting {
+            "The conversation is being summarized. Try again in a moment."
+        } else if copies {
+            ""
+        } else if self.core.busy {
             "The model is working. Stop it first, with Esc."
         } else if self.subs.iter().any(Sub::works) {
             "An agent still works on something that was handed off here. Stop it first, or wait until it is done."
