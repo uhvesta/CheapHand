@@ -14,22 +14,21 @@ use crate::skills::Skill;
 use crate::text::cut;
 use crate::toolset::Toolset;
 
-pub(crate) const BASH: &str = "Run a bash command in the working directory, in a fresh shell. Returns stdout and stderr together. The command and all it started are killed after timeout seconds. With background it runs on without a limit: you get its log's path now, and are told when it ends. A line image:PATH in the output shows you that picture.";
+pub(crate) const BASH: &str = "Run a bash command in the working directory, in a fresh shell. After timeout seconds it is killed. With background it runs on, and you are told when it ends. A line image:PATH in the output shows you that picture.";
 
-pub(crate) const AGENT: &str = "Hand a task to a sub-agent that starts with an empty context in the same folder. It sees only the task; you get its last reply. Calls in one step run side by side.";
+pub(crate) const AGENT: &str = "Hand a task to a sub-agent in the same folder. It sees only the task, and you get its last reply. Calls in one step run side by side.";
 
 pub(crate) const SESSION: &str = "only when the user asks for it: \"new\" for a session of its own that takes the task, or the title or id of one to tell it the task";
 
 pub(crate) const ASK: &str = "Ask the user what only they can decide, and wait.";
 
-pub(crate) const PROGRESS: &str = "Say how far you are with the intent of this session. steps: all of them each time, short, as you go. link: a page, pull request or file that belongs to it. later: work you come across that isn't part of it; it is noted for the user, so leave it alone. done: once all of what done means holds, what you did, in a sentence or two; then end your turn. The user has the last word on that.";
+pub(crate) const PROGRESS: &str = "Say how far you are with the intent of this session. link: a pull request, page or file that belongs to it. later: other work you come across, which is noted for the user, so leave it. done: what you did, once all of what done means holds; then end your turn.";
 
-pub(crate) const READ: &str = "Read a file: its text, or a picture to look at. Of a long file you get the first lines and are told how to go on.";
+pub(crate) const READ: &str = "Read a file, or look at a picture.";
 
-pub(crate) const EDIT: &str = "Replace exact text in a file. Each old text has to be in the file once, as it is there, with enough of the lines around it to be the only one. All are looked for in the file as it was before this call.";
+pub(crate) const EDIT: &str = "Replace exact text in a file. Each old text has to be in the file exactly once, so take in lines around it where it isn't.";
 
-pub(crate) const WRITE: &str =
-    "Make a file with this content, or replace all of one. Folders that are missing are made.";
+pub(crate) const WRITE: &str = "Make a file, or replace all of one.";
 
 /// What a sub-agent is told after the text of its profile.
 const CHILD: &str = "You are a sub-agent. The message you get is your whole task, and your last reply is all that goes back to the agent that gave it to you.";
@@ -37,7 +36,6 @@ const CHILD: &str = "You are a sub-agent. The message you get is your whole task
 /// What the machine is, for the model.
 #[derive(Debug, Clone)]
 pub(crate) struct Facts {
-    pub today: String,
     pub system: &'static str,
 }
 
@@ -48,10 +46,7 @@ impl Facts {
         } else {
             "Linux"
         };
-        Self {
-            today: jiff::Zoned::now().date().to_string(),
-            system,
-        }
+        Self { system }
     }
 }
 
@@ -132,7 +127,7 @@ impl Prompts {
         if p.root() != cwd {
             facts.push_str(&format!("\nGit repository: {}", p.root().display()));
         }
-        facts.push_str(&format!("\nSystem: {}\nDate: {}", now.system, now.today));
+        facts.push_str(&format!("\nSystem: {}", now.system));
         let told = || k.skills.iter().filter(|s| s.told);
         let mut skills = String::new();
         if told().next().is_some() {
@@ -233,7 +228,7 @@ impl Prompts {
         };
         let mut out = vec![
             (name, head.replace("{tools}", &tools.lines())),
-            ("folder, system and date".to_owned(), self.facts.clone()),
+            ("folder and system".to_owned(), self.facts.clone()),
         ];
         if p.tells(Told::Skills) {
             out.push((many(self.skills.0, "skill"), self.skills.1.clone()));
@@ -246,6 +241,11 @@ impl Prompts {
             out.extend(self.rules.iter().cloned());
         }
         out
+    }
+
+    /// Whether there is one to name to the tool that starts them.
+    pub fn has_agents(&self) -> bool {
+        self.agents.0 > 0
     }
 
     /// The whole system prompt, still with `{context}` in it.

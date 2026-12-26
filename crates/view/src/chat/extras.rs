@@ -413,7 +413,11 @@ impl Chat {
         }
         let about = vec![
             cut(&s.description, 400),
-            format!("Its text is in {}", tilde(&s.path, &self.home)),
+            match s.path.as_str() {
+                "" => "It comes with cheaphand. The model hears of it only when you run it."
+                    .to_owned(),
+                path => format!("Its text is in {}", tilde(path, &self.home)),
+            },
         ];
         self.menu = Some(Menu::new(format!("/{}", s.name), items).about(about));
     }

@@ -21,6 +21,8 @@ pub const SENDS: &str = "CHEAPHAND_SENDS";
 
 pub(crate) const NAME: &str = "send-review";
 pub(crate) const TREE: &str = "lay-out";
+/// How a tree is written, for an agent that doesn't have the skill in its conversation any more.
+const LAID: &str = "It is a list of what goes under this session, each with a \"title\", an \"intent\" if it is clear what done means and else \"open\", and with \"under\" for what goes under that";
 /// How the files end with what is laid out under a session.
 const TREES: &str = "tree";
 #[cfg(test)]
@@ -101,7 +103,8 @@ pub fn send_review(
         None if was_described(to, &root, &branch) => None,
         None => {
             return Err(format!(
-                "It needs a description: add --body -. The skill {NAME} says what goes there"
+                "It needs a title and a description: add --title TITLE --body - and give that on standard input. {}",
+                sections()
             ));
         }
     };
@@ -132,7 +135,7 @@ pub fn send_review(
 /// # Errors
 /// Says to the agent what is wrong with it.
 pub fn send_tree(to: &Path, text: &str) -> Result<String, String> {
-    Laid::read(text).map_err(|e| format!("{e} The skill {TREE} says how it is written"))?;
+    Laid::read(text).map_err(|e| format!("{e} {LAID}"))?;
     leave(to, TREES, text)?;
     Ok("Laid out. What came of it is told to you next.".to_owned())
 }
@@ -230,6 +233,20 @@ const SECTIONS: [(&str, bool); 7] = [
     ("Tested", true),
 ];
 
+/// What a description is made of, for an agent that doesn't have the skill in its conversation.
+fn sections() -> String {
+    let of = |always: bool| {
+        let all = SECTIONS.iter().filter(|s| s.1 == always);
+        let all: Vec<_> = all.map(|s| format!("**{}:**", s.0)).collect();
+        all.join(", ")
+    };
+    format!(
+        "It has the sections {}, and {} where there is something to say",
+        of(true),
+        of(false)
+    )
+}
+
 /// Which section a line begins, and what stands behind its name. Models don't all write it the same.
 fn section_of(line: &str) -> Option<(usize, &str)> {
     let from = line.trim_start().trim_start_matches(['#', '*', ' ']);
@@ -275,8 +292,9 @@ fn described(body: &str) -> Result<String, String> {
     let lacks: Vec<_> = lacks.map(|i| format!("**{}:**", SECTIONS[i].0)).collect();
     if !lacks.is_empty() {
         return Err(format!(
-            "The description lacks {}. The skill {NAME} says what goes there",
-            lacks.join(", ")
+            "The description lacks {}. {}",
+            lacks.join(", "),
+            sections()
         ));
     }
     let lines: Vec<&str> = parts.into_iter().flat_map(|p| p.1).collect();
@@ -293,7 +311,10 @@ mod tests {
     fn a_description_has_its_sections() {
         assert_eq!(described(GOOD).unwrap(), GOOD);
         let why = described("**What:** x\n\n**Tested:**\n\n## Approach\ny").unwrap_err();
-        assert!(why.contains("lacks **Why:**, **Tested:**."), "{why}");
+        assert!(
+            why.contains("lacks **Why:**, **Tested:**. It has the sections **What:**, "),
+            "{why}"
+        );
         // What says nothing goes, however the names are written.
         let more = GOOD.replace(
             "**Tested:**",

@@ -70,12 +70,11 @@ pub(crate) fn skills(h: &Here) {
     let k = h.kit();
     let on = k.skills.iter().map(|s| (s, ""));
     for (s, off) in on.chain(k.skills_off.iter().map(|s| (s, " (off)"))) {
-        put!(
-            "{}{off}: {}\n    {}",
-            s.name,
-            s.description,
-            h.short(&s.path)
-        );
+        let from = match s.path.as_os_str().is_empty() {
+            true => "comes with cheaphand, for you to run".to_owned(),
+            false => h.short(&s.path),
+        };
+        put!("{}{off}: {}\n    {from}", s.name, s.description);
     }
     if k.skills.is_empty() && k.skills_off.is_empty() {
         say("There are no skills here.");

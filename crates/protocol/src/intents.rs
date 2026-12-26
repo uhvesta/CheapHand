@@ -19,8 +19,11 @@ const MOST_TEXT: usize = 20_000;
 #[serde(rename_all = "snake_case")]
 pub enum StepState {
     #[default]
+    #[serde(alias = "pending", alias = "todo")]
     Open,
+    #[serde(alias = "in_progress")]
     Doing,
+    #[serde(alias = "completed")]
     Done,
 }
 

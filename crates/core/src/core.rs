@@ -593,7 +593,7 @@ fn unread(text: &str, read: &str) -> Option<String> {
 const OPEN: &str = "<harness>";
 const CLOSE: &str = "</harness>";
 
-fn aside(text: &str) -> String {
+pub(crate) fn aside(text: &str) -> String {
     // It can hold what a command printed, which mustn't pass for the user's.
     let text = text.replace(CLOSE, "< /harness>");
     format!("{OPEN}{text}{CLOSE}")
@@ -704,6 +704,7 @@ impl Core {
         let o = &self.opts;
         self.tools = Toolset::of(&p, &o.profiles.tools, o.agents, o.questions, &o.builtins);
         self.tools.sessions = o.sessions;
+        self.tools.agents = o.prompts.has_agents();
         if o.intent {
             self.tools.serve();
         }
@@ -1430,8 +1431,8 @@ impl Core {
                     named: false,
                 });
             }
-            Doer::Ask => return self.ask_user(call, args, fx),
-            Doer::Progress => return fx.progress.push((call, args.clone())),
+            Doer::Ask => return self.ask_user(call, &args.unpacked(), fx),
+            Doer::Progress => return fx.progress.push((call, args.unpacked())),
             Doer::File => match self.file_call(name, args) {
                 Err(why) => return self.refused(call, why, fx),
                 Ok(f) => {

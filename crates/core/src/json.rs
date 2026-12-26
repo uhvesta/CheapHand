@@ -9,6 +9,8 @@ pub(crate) trait Json {
     fn at(&self, key: &str) -> &Value;
     fn list(&self, key: &str) -> &[Value];
     fn texts(&self, key: &str) -> Vec<String>;
+    /// The same with each member as it is meant: some models write a list or an object as a text.
+    fn unpacked(&self) -> Value;
     /// The members of the object under `key`.
     fn members(&self, key: &str) -> impl Iterator<Item = (&String, &Value)>;
 }
@@ -46,6 +48,19 @@ impl Json for Value {
             .iter()
             .filter_map(|v| v.as_str().map(str::to_owned))
             .collect()
+    }
+
+    fn unpacked(&self) -> Value {
+        let mut out = self.clone();
+        for v in out.as_object_mut().into_iter().flat_map(|o| o.values_mut()) {
+            let text = v.as_str().map(str::trim);
+            let whole = text.filter(|t| t.starts_with(['[', '{']));
+            let read = whole.and_then(|t| serde_json::from_str::<Value>(t).ok());
+            if let Some(read) = read {
+                *v = read;
+            }
+        }
+        out
     }
 
     fn members(&self, key: &str) -> impl Iterator<Item = (&String, &Value)> {

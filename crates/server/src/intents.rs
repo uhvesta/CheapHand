@@ -48,6 +48,8 @@ const CHANGED: &str = "I changed the intent of this session.";
 /// Why one stands still that its user stopped. They know that, so it isn't in the inbox.
 const BY_HAND: &str = "You stopped it.";
 
+/// What an agent is told that calls its tool some other way.
+const TAKES: &str = "It takes steps: a list of {text, state: open, doing or done}, link: a text, later: {title, and intent or open}, and done: a text.";
 /// Longest title that is made of what an intent says.
 const TITLE: usize = 60;
 
@@ -61,10 +63,19 @@ pub(crate) struct Wait {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct Says {
-    steps: Option<Vec<Step>>,
+    steps: Option<Vec<Said<Step>>>,
     link: String,
-    later: Option<Later>,
+    later: Option<Said<Later>>,
     done: String,
+}
+
+/// What a model writes as the thing itself, or as its words alone. The schema of the tool only names
+/// the parts, to be short.
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum Said<T> {
+    Words(String),
+    Whole(T),
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -701,7 +712,7 @@ impl Hub {
 
     /// Takes in how far an agent says that it is. Gives what it is told.
     pub(crate) fn progress(&mut self, session: &str, said: Value) -> Result<String, RpcError> {
-        let s: Says = read(said, "progress")?;
+        let s: Says = serde_json::from_value(said).map_err(|_| RpcError::bad(TAKES))?;
         let i = self.intents.all().of(session);
         let i = i.ok_or_else(|| RpcError::failed("This session has no intent any more."))?;
         if i.draft {
@@ -711,6 +722,16 @@ impl Hub {
         }
         let mut out = Vec::new();
         if let Some(steps) = s.steps {
+            let steps: Vec<_> = steps
+                .into_iter()
+                .map(|s| match s {
+                    Said::Whole(s) => s,
+                    Said::Words(text) => Step {
+                        text,
+                        ..Step::default()
+                    },
+                })
+                .collect();
             let kept = self.intents.change(|t| {
                 if let Some(i) = t.get_mut(session) {
                     i.steps = steps;
@@ -727,6 +748,13 @@ impl Hub {
             out.push("The link is attached.");
         }
         if let Some(l) = s.later {
+            let l = match l {
+                Said::Whole(l) => l,
+                Said::Words(title) => Later {
+                    title,
+                    ..Later::default()
+                },
+            };
             self.note_later(session, l).map_err(RpcError::failed)?;
             out.push("It is noted for the user. Leave it to them.");
         }

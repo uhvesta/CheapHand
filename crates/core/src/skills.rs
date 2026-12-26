@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use serde_yaml_ng::Value as Yaml;
 
 use crate::config::{Config, write_whole};
+use crate::core::aside;
 use crate::plugins::{DATA_VARS, ROOT_VARS};
 use crate::text::{cut, one_line};
 use crate::theirs::Theirs;
@@ -15,7 +16,7 @@ use crate::theirs::Theirs;
 pub struct Skill {
     pub name: String,
     pub description: String,
-    /// The path of its `SKILL.md`.
+    /// The path of its `SKILL.md`, or nothing for one that is in the program.
     pub path: PathBuf,
     /// The model is told of it. One that isn't waits for its user, who runs it as `/name`.
     pub told: bool,
@@ -43,7 +44,34 @@ pub enum SkillFrom {
 /// How other tools name a skill's own folder in its text.
 const DIR_VAR: &str = "CLAUDE_SKILL_DIR";
 
+/// What the agent hears of a skill of cheaphand's, first of all.
+pub(crate) fn started(name: &str) -> String {
+    format!("The user started the skill {name}.")
+}
+
 impl Skill {
+    /// What it says to the agent, without its front matter.
+    pub(crate) fn body(&self) -> String {
+        let come = || COME.iter().find(|c| c.0 == self.name).map(|c| c.1);
+        let text = match fs::read_to_string(&self.path) {
+            Ok(text) => text,
+            Err(_) => come().unwrap_or_default().to_owned(),
+        };
+        let body = split_front(&text).map_or(text, |(_, body)| body);
+        body.trim().to_owned()
+    }
+
+    /// The message that starts one of cheaphand's own, with the words of the user's, and the whole
+    /// of it: the model knows nothing of it before. Any other is read from its file.
+    pub fn handed(&self, words: &str) -> Option<String> {
+        let own = self.from == SkillFrom::Own;
+        own.then(|| {
+            let said = format!("/{} {words}", self.name);
+            let told = format!("{}\n\n{}", started(&self.name), self.body());
+            format!("{}\n\n{}", said.trim_end(), aside(&told))
+        })
+    }
+
     /// Remembers what `names` stand for, if its text has them.
     pub(crate) fn know(&mut self, names: &[&'static str], to: &Path) {
         for (n, at) in &mut self.knows {
@@ -59,6 +87,8 @@ pub(crate) const OWN: &str = "own";
 /// The skill that makes a spec of an intent chat. Only its user starts it.
 pub(crate) const INTENT: &str = "intent";
 pub(crate) const INTENT_TEXT: &str = include_str!("../skills/intent/SKILL.md");
+/// The one that the model is told of, in a line.
+const SEARCH: &str = "search-sessions";
 /// The skills that come with the program.
 const COME: [(&str, &str); 4] = [
     (
@@ -66,10 +96,7 @@ const COME: [(&str, &str); 4] = [
         include_str!("../skills/send-review/SKILL.md"),
     ),
     ("lay-out", include_str!("../skills/lay-out/SKILL.md")),
-    (
-        "search-sessions",
-        include_str!("../skills/search-sessions/SKILL.md"),
-    ),
+    (SEARCH, include_str!("../skills/search-sessions/SKILL.md")),
     (INTENT, INTENT_TEXT),
 ];
 /// Beside such a skill, what it said when it was written there.
@@ -117,16 +144,21 @@ pub(crate) fn find_skills(
     out
 }
 
-/// The skills that come with the program. They stand in files, as every skill does, and the user may
-/// change those. One that is as it came follows the program.
+/// The skills that come with the program. The model isn't told of them, and they stand in no file that
+/// it could come across: the user starts one, and its text goes along. The exception is [`SEARCH`],
+/// which the model may turn to by itself. A skill of the user's own with the same name takes the place
+/// of one. Earlier versions wrote all of them into files, and what the user changed there still holds.
 pub(crate) fn own_skills(home: &Path) -> Vec<Skill> {
+    let all = home.join(OWN).join("skills");
     let own = |(name, text): (&str, &str)| {
-        let dir = home.join(OWN).join("skills").join(name);
+        let dir = all.join(name);
         let (at, came) = (dir.join("SKILL.md"), dir.join(CAME));
         let read = |p: &Path| fs::read_to_string(p).ok();
         let now = read(&at);
-        let theirs = now.filter(|t| t != text && read(&came).is_some_and(|c| c != *t));
-        if theirs.is_none() {
+        let changed = |t: &String| t != text && read(&came).is_some_and(|c| c != *t);
+        let theirs = now.as_ref().filter(|t| changed(t));
+        let found = name == SEARCH;
+        if theirs.is_none() && found {
             let put = |p: &Path| match read(p) {
                 Some(t) if t == text => Ok(()),
                 _ => write_whole(p, text),
@@ -134,10 +166,19 @@ pub(crate) fn own_skills(home: &Path) -> Vec<Skill> {
             // Without it the model isn't told of something that it couldn't read.
             fs::create_dir_all(&dir).ok()?;
             put(&at).and_then(|()| put(&came)).ok()?;
+        } else if theirs.is_none() && now.is_some() {
+            // Each of them, and the folder only once nothing else is in it.
+            let _ = fs::remove_file(&at);
+            let _ = fs::remove_file(&came);
+            let _ = fs::remove_dir(&dir);
+            let _ = fs::remove_dir(&all);
         }
-        let skill = read_skill(theirs.as_deref().unwrap_or(text), name, &at)?;
+        let stands = found || theirs.is_some();
+        let path = if stands { at } else { PathBuf::new() };
+        let skill = read_skill(theirs.map_or(text, String::as_str), name, &path)?;
         Some(Skill {
             name: name.to_owned(),
+            told: found && skill.told,
             from: SkillFrom::Own,
             ..skill
         })
@@ -308,7 +349,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_skill_that_comes_along_is_the_users_to_change() {
+    fn cheaphands_own_stand_in_no_file_but_where_the_user_changed_one() {
         let t = tempfile::tempdir().unwrap();
         let home = t.path();
         let at = |n: &str| home.join("own/skills").join(n).join("SKILL.md");
@@ -316,30 +357,42 @@ mod tests {
             fs::create_dir_all(p.parent().unwrap()).unwrap();
             fs::write(p, text).unwrap();
         };
-        // One of an earlier version, from before it was known how it came.
+        let find = |n: &str| own_skills(home).into_iter().find(|s| s.name == n).unwrap();
+        // Those of earlier versions go: one from before it was known how it came, and one that is as
+        // it came.
         write(&at("send-review"), "old");
-        let all = own_skills(home);
-        assert_eq!(all.len(), 4);
-        assert_eq!(fs::read_to_string(at("send-review")).unwrap(), COME[0].1);
-        let intent = all.iter().find(|s| s.name == INTENT).unwrap();
-        assert!(intent.named && !intent.told, "only the user starts it");
-        // What the program wrote before is brought up to date.
         write(&at(INTENT), "old");
         write(&at(INTENT).with_file_name(CAME), "old");
-        own_skills(home);
-        assert_eq!(fs::read_to_string(at(INTENT)).unwrap(), INTENT_TEXT);
-        // And what the user wrote stays, also with the next version.
+        let all = own_skills(home);
+        let (told, rest): (Vec<_>, Vec<_>) = all.into_iter().partition(|s| s.told);
+        assert!(rest.len() == 3 && rest.iter().all(|s| s.named && s.path == Path::new("")));
+        // The one that it is told of can be read where the line says.
+        assert!(told.len() == 1 && told[0].path == at(SEARCH));
+        assert_eq!(names_in(&home.join("own/skills")), [SEARCH]);
+        assert!(fs::read_to_string(at(SEARCH)).unwrap().ends_with(COME[2].1));
+        let said = find("send-review").handed("the cart").unwrap();
+        assert!(said.starts_with("/send-review the cart\n\n<harness>The user started the skill"));
+        assert!(said.contains("cheaphand review --title") && !said.contains("description:"));
+        // What the user wrote stays, with the next version too, and what else is there.
         let mine = "---\nname: other\ndescription: Mine\n---\nAs I like it.";
         write(&at(INTENT), mine);
         write(&at(INTENT).with_file_name(CAME), "older");
-        let all = own_skills(home);
-        let intent = all.iter().find(|s| s.name == INTENT).unwrap();
-        assert_eq!(intent.description, "Mine");
+        write(&at("lay-out"), "old");
+        write(&at("lay-out").with_file_name("notes"), "x");
+        let intent = find(INTENT);
+        assert_eq!((intent.description.as_str(), intent.told), ("Mine", false));
+        assert_eq!(intent.body(), "As I like it.");
         assert_eq!(fs::read_to_string(at(INTENT)).unwrap(), mine);
-        // Taken away, it is there again.
+        assert!(!at("lay-out").exists() && at("lay-out").with_file_name("notes").exists());
+        // Taken away, it is as it comes again.
         fs::remove_file(at(INTENT)).unwrap();
-        own_skills(home);
-        assert_eq!(fs::read_to_string(at(INTENT)).unwrap(), INTENT_TEXT);
+        assert!(find(INTENT).body().starts_with("The user thinks that"));
+        assert_eq!(
+            read_skill("---\nname: x\n---\ny", "x", &at("x"))
+                .unwrap()
+                .handed(""),
+            None
+        );
     }
 
     #[test]

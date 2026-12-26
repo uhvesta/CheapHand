@@ -37,6 +37,8 @@ pub(crate) struct Toolset {
     mcp: Option<Vec<(String, String)>>,
     /// The tool `agent` can start sessions, and send them messages.
     pub sessions: bool,
+    /// It can name one of those that there are.
+    pub agents: bool,
 }
 
 impl Toolset {
@@ -187,10 +189,14 @@ impl Toolset {
             .iter()
             .map(|(name, by)| {
                 let mut t = declare(name, by, timeout);
-                if self.sessions && *by == Doer::Agent {
-                    let session = json!({"type": "string", "description": prompt::SESSION});
-                    if let Some(p) = t.parameters.get_mut("properties") {
-                        p["session"] = session;
+                if *by == Doer::Agent
+                    && let Some(p) = t.parameters.get_mut("properties")
+                {
+                    if self.agents {
+                        p["agent"] = json!({"type": "string", "description": "if one fits"});
+                    }
+                    if self.sessions {
+                        p["session"] = json!({"type": "string", "description": prompt::SESSION});
                     }
                 }
                 t
@@ -212,9 +218,8 @@ fn declare(name: &str, by: &Doer, timeout: u64) -> Tool {
         (_, Doer::Agent) => (
             prompt::AGENT,
             json!({
-                "title": {"type": "string", "description": "5 words"},
+                "title": text(),
                 "task": text(),
-                "agent": {"type": "string", "description": "if one fits"},
                 "model": {"type": "string", "description": "if the user named it"},
                 "background": {"type": "boolean"},
             }),
@@ -228,11 +233,11 @@ fn declare(name: &str, by: &Doer, timeout: u64) -> Tool {
             &[],
         ),
         (_, Doer::Progress) => {
-            let step = json!({"type": "object", "properties": {"text": text(), "state": {"type": "string", "enum": ["open", "doing", "done"]}}, "required": ["text", "state"]});
-            let later = json!({"type": "object", "properties": {"title": text(), "intent": {"type": "string", "description": "what done means, if that is clear"}, "open": {"type": "string", "description": "what is known, and what has to be found out first"}}, "required": ["title"]});
+            let list = |what: &str| json!({"type": "array", "items": {"type": "object"}, "description": what});
+            let later = json!({"type": "object", "description": "{title, intent: what done means, or open: what has to be found out first}"});
             (
                 prompt::PROGRESS,
-                json!({"steps": {"type": "array", "items": step}, "link": text(), "later": later, "done": text()}),
+                json!({"steps": list("all of them each time: {text, state: open, doing or done}"), "link": text(), "later": later, "done": text()}),
                 &[],
             )
         }

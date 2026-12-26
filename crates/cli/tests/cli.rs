@@ -474,7 +474,7 @@ async fn a_profile_is_copied_changed_and_used() {
     assert!(said.contains("tools/bad.json: "), "{said}");
     let o = cheaphand(&w, &["prompt", "--profile", "pirate"]).await;
     let shown = text(&o.stdout);
-    assert!(shown.starts_with("You are a pirate.") && shown.contains("- edit: "));
+    assert!(shown.starts_with("You are a pirate.") && shown.contains("with edit;"));
     let o = cheaphand(&w, &["-p", "ahoy", "--profile", "pirate"]).await;
     assert_eq!(text(&o.stdout), "Aye.\n", "{}", text(&o.stderr));
     assert_eq!(w.model.last("system", None).trim(), shown.trim());
@@ -510,6 +510,7 @@ async fn plugins_and_skills_come_and_go() {
         (vec!["plugin", "on", "kit"], 0, "kit is on."),
         (vec!["plugin", "remove", "kit"], 0, "Removed kit."),
         (vec!["skills"], 0, "send-review: Hand the user your change"),
+        (vec!["skills"], 0, "comes with cheaphand, for you to run"),
     ] {
         let o = cheaphand(&w, &args).await;
         let said = text(&o.stdout) + &text(&o.stderr);

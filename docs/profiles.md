@@ -9,7 +9,7 @@ You need neither to start. Two profiles are built in for sessions:
 | `full` | every other model | `bash`, `agent`, `ask` | The model edits it, in the manner of [FreeHand](https://github.com/microsoft/freehand) |
 | `lean` | small models | `read`, `bash`, `edit`, `write`, `agent` | Kept for it, with a few plain rules, in the manner of [Pi](https://github.com/badlogic/pi-mono) |
 
-Both also get your own tools and those of your MCP servers. A first request takes about 590 tokens with `full` and about 850 with `lean`.
+Both also get your own tools and those of your MCP servers. A first request takes about 600 tokens with `full` and about 740 with `lean`.
 
 ## Which one a session gets
 
@@ -110,7 +110,7 @@ Tools:
 | `meter` | Whether each command's result ends with its time, the size of the context and the number of model calls, and not only with how it ended. It goes with `context: edited` unless you say otherwise. |
 | `description` | One line for `/profile`. |
 
-In the text, `{tools}` becomes a line for each tool. After it come the folder, the date, the skills and the instructions of the project, whatever the profile.
+In the text, `{tools}` becomes a line for each tool, for a model that does better with a list than with the descriptions alone, which it gets anyway. After it come the folder, the skills and the instructions of the project, whatever the profile.
 
 The setting `prompt_file` replaces the text of every profile for sessions and leaves their tools as they are.
 

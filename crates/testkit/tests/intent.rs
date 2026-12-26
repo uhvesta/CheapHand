@@ -283,7 +283,7 @@ async fn a_spec_is_made_when_the_user_starts_the_skill() {
     s.turn("how do bills add up?").await;
     assert_eq!(drafts(&s), Vec::<String>::new());
     assert!(!got(&w).contains("```intent"), "{}", got(&w));
-    assert_eq!(times(&w, "Until then write none"), 1);
+    assert_eq!(times(&w, "Write no spec or plan"), 1);
     assert_eq!(
         times(&w, "Leave alone"),
         0,
@@ -306,9 +306,15 @@ async fn a_spec_is_made_when_the_user_starts_the_skill() {
     let typed = |e: &Event| matches!(e, Event::User { text } if text == "/intent for shops");
     assert!(s.seen.iter().any(|h| typed(&h.event)), "{}", s.told());
 
-    // The user has changed it meanwhile.
-    let file = w.path("home/own/skills/intent/SKILL.md");
-    std::fs::write(&file, "---\nname: intent\n---\nMINE NOW").unwrap();
+    // One of the user's own by the same name takes its place.
+    let id = s.close().await;
+    let mine = "---\nname: intent\ndisable-model-invocation: true\n---\nMINE NOW";
+    w.write("home/skills/intent/SKILL.md", mine);
+    let again = Start {
+        resume: id,
+        ..w.begin()
+    };
+    let mut s = w.open_with(again).await;
     s.tell(run(""));
     s.idle().await;
     assert_eq!(times(&w, "MINE NOW"), 1);

@@ -105,8 +105,11 @@ fn slash(text: &str, kit: impl FnOnce() -> Option<Kit>) -> Option<Slash> {
             match (kept, skill) {
                 (Some(p), _) => Slash::Say(p.fill(rest)),
                 (_, Some(s)) => {
-                    let text = format!("Use the {} skill ({}). {rest}", s.name, s.path.display());
-                    Slash::Say(text.trim_end().to_owned())
+                    let use_it = || {
+                        let text = format!("Use the {} skill ({}). {rest}", s.name, s.path.display());
+                        text.trim_end().to_owned()
+                    };
+                    Slash::Say(s.handed(rest).unwrap_or_else(use_it))
                 }
                 _ => Slash::No(format!(
                     "There is no /{name} in a comment. Here you have /clear, /compact, /rewind, /model NAME and your skills."

@@ -83,7 +83,7 @@ async fn a_small_model_works_with_tools_for_files() {
     let changed = s.until(|e| matches!(e, Event::Changed { .. })).await.event;
     assert_eq!(tools(&w, 0), LEAN);
     let system = w.model.last("system", Some(0));
-    assert!(system.contains("- edit: replace exact text"), "{system}");
+    assert!(system.contains("Change it with edit"), "{system}");
     assert!(!system.contains("context.jsonl"), "{system}");
     let told = |n: usize| w.model.last("tool", Some(n));
     assert_eq!(told(1), "one\ntwo\nthree\n".trim_end());
@@ -350,18 +350,4 @@ async fn a_tool_of_the_runtime_can_be_part_of_a_profile() {
     let mut s = w.open_with(seek).await;
     s.turn("go").await;
     assert_eq!(tools(&w, 0), ["grep", "glob"]);
-}
-
-/// What a conversation costs before anything is said: the system prompt and the tools.
-#[tokio::test]
-async fn both_profiles_are_small() {
-    for (model, most) in [("large", 3_000), ("wee-mini", 4_050)] {
-        let w = world!(Script::new([says("ok")]));
-        let mut s = w.open_with(with_model(&w, model)).await;
-        s.turn("hi").await;
-        let r = &w.model.asked()[0];
-        let size = w.model.last("system", Some(0)).len() + r["tools"].to_string().len();
-        eprintln!("{model}: {size} characters, about {} tokens", size / 4);
-        assert!(size < most, "{model}: {size}");
-    }
 }

@@ -115,9 +115,9 @@ fn of_call(tool: &str, args: &Value) -> String {
     match tool {
         "bash" if !args.text("command").is_empty() => args.text("command").to_owned(),
         "agent" if !args.text("task").is_empty() => args.text("task").to_owned(),
-        "ask" => super::form::asked_in(args),
+        "ask" => super::form::asked_in(&args.unpacked()),
         "read" | "edit" | "write" if !args.text("path").is_empty() => of_file(args),
-        "progress" if args.is_object() => of_progress(args),
+        "progress" if args.is_object() => of_progress(&args.unpacked()),
         _ if args.is_null() => String::new(),
         _ => args.to_string(),
     }

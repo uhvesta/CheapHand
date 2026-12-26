@@ -13,7 +13,7 @@ pub const DRAFT: &str = "State: draft";
 pub const BEGUN: &str = "State: ready";
 
 /// What the agent is told of either. What isn't said here is said by whoever begins it.
-const FIND_OUT: &str = "This session has an intent in the user's tree of sessions, and it is a draft. Here the user finds out with you what there is to know about it, before anything is built. Once they think that it is enough, they start the skill intent, which writes it down. Until then write none, build nothing, and change files only if they ask for that.";
+const FIND_OUT: &str = "This session has an intent in the user's tree of sessions, and it is a draft. Here the user finds out with you what there is to know about it, before anything is built. Once they think that it is enough, they have you write it down with /intent. Until then write none, build nothing, and change files only if they ask for that.";
 const WORK: &str = "The intent of this session is ready. Once you are asked to, work on it until all of what done means holds, and say how far you are with the tool progress as you go. The folder you are in is this session's own: fetch into it what you need.";
 
 /// The file with the intent of the session `id`.

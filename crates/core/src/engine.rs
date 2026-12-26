@@ -57,7 +57,7 @@ use crate::runtime::{
 use crate::sandbox;
 use crate::sending::{NAME, TREE, name_program};
 use crate::signin::{COPILOT_TOKEN, shared_tokens};
-use crate::skills::{INTENT, SkillFrom};
+use crate::skills::{INTENT, Skill, SkillFrom};
 use crate::snapshot::SnapError;
 use crate::spending::{For, Ledger};
 use crate::store::{
@@ -926,6 +926,14 @@ impl Engine {
         self.end_subs().await;
     }
 
+    /// The skill of cheaphand's own that goes by this name, for the model to go by. A command that
+    /// the user has under the name comes first.
+    fn own_skill(&self, name: &str, words: &str) -> Option<String> {
+        let kept = self.kit.prompts.iter().any(|p| p.name == name);
+        let skill = self.kit.skills.iter().find(|s| s.name == name);
+        skill.filter(|_| !kept)?.handed(words)
+    }
+
     async fn command(&mut self, c: Command) {
         match c {
             Command::Run { name, args } => {
@@ -935,8 +943,11 @@ impl Engine {
                 {
                     // One that is switched off is started by nobody but its user, as here.
                     let mut all = self.kit.skills.iter().chain(&self.kit.skills_off);
-                    let file = all.find(|s| s.name == INTENT).map(|s| s.path.as_path());
-                    intent_skill(file, &args, self.core.opts.intent)
+                    let body = all.find(|s| s.name == INTENT).map(Skill::body);
+                    let body = body.unwrap_or_default();
+                    intent_skill(&body, &args, self.core.opts.intent)
+                } else if let Some(text) = self.own_skill(&name, &args) {
+                    text
                 } else {
                     let Some(p) = self.kit.prompts.iter().find(|p| p.name == name) else {
                         return self.tell(Event::error(format!("There is no command /{name}.")));

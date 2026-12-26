@@ -463,7 +463,7 @@ async fn a_question_is_answered_by_another_chat_at_once() {
         "{saw}"
     );
     let tools: Vec<_> = its["tools"].as_array().unwrap().iter().collect();
-    assert_eq!(tools.len(), 5, "{tools:?}");
+    assert_eq!(tools.len(), 3, "{tools:?}");
     // It can look elsewhere, and has nobody to pass anything on to.
     let all = its.to_string();
     assert!(all.contains("- search-sessions: ") && !all.contains("- send-review: "));

@@ -1,6 +1,6 @@
 //! What a list's lines and the slash commands do.
 
-use cheaphand_protocol::{AgentMode, Command, IntentTo, Permissions, Quota, Verdict};
+use cheaphand_protocol::{AgentMode, Command, IntentTo, Kept, Permissions, Quota, Verdict};
 use cheaphand_text::{count, first_line, image_word, match_files};
 
 use super::ask::Says;
@@ -689,7 +689,10 @@ impl Chat {
         let own = name.split_once(':').map_or(name, |(_, own)| own);
         let name = if self.keeps(name) { name } else { own };
         let line = format!("{name} {rest}");
-        if self.folder.commands.iter().any(|c| c.name == name) {
+        // The server has the text of cheaphand's own skills, which have no file.
+        let own = |s: &Kept| s.name == name && s.path.is_empty();
+        if self.folder.commands.iter().any(|c| c.name == name) || self.folder.skills.iter().any(own)
+        {
             let run = Command::Run {
                 name: name.to_owned(),
                 args: rest.to_owned(),

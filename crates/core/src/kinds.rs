@@ -411,7 +411,7 @@ mod tests {
         assert_eq!(names, ["full", "lean", "side", "intent", "ask"]);
         let was = p.kind("ask");
         assert!(was.leads() && was.given && was.own.is_empty() && was.tokens() > 300);
-        assert!(was.sent.contains("Working directory: ") && was.prompt.contains("{tools}"));
+        assert!(was.sent.contains("Working directory: ") && !was.sent.contains("send-review"));
 
         p.set("ask", "model", Some("quick")).unwrap();
         assert_eq!(p.file("ask").unwrap(), "---\nmodel: quick\n---\n");

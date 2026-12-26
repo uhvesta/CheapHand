@@ -150,7 +150,7 @@ async fn run(cli: Cli) -> Result<ExitCode, Stop> {
         }) => {
             let to = env.get(SENDS).ok_or_else(|| {
                 Stop::usage(
-                    "This is for the agent of a session. Ask it to lay out a goal as sessions with intents",
+                    "This is for the agent of a session. Start /lay-out in one to lay out a goal as sessions with intents",
                 )
             })?;
             let text = std::io::read_to_string(std::io::stdin())?;
@@ -280,7 +280,7 @@ fn review(
     base: &str,
 ) -> Result<String, Stop> {
     let to = env.get(SENDS).ok_or_else(|| {
-        Stop::usage("This is for the agent of a session. Ask it to send you its change for review")
+        Stop::usage("This is for the agent of a session. Start /send-review in one to have its change sent to you")
     })?;
     let body = match body {
         Some(b) if b == "-" => Some(std::io::read_to_string(std::io::stdin())?),

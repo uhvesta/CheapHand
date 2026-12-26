@@ -13,7 +13,7 @@ use serde_json::json;
 
 use super::{Core, Fx, aside};
 use crate::config::write_whole;
-use crate::skills::{INTENT_TEXT, split_front};
+use crate::skills::{INTENT, started};
 use crate::store::session_dir;
 use crate::transcript::Item;
 
@@ -23,13 +23,11 @@ const CLEARED: &str = "The user cleared their intent for this session: it no lon
 const ORIENTED: &str = "This is a chat beside";
 
 /// What a chat is for that works out an intent.
-const FIND_OUT: &str = " Here the user finds out with you what there is to know, before that session's agent builds anything. Once they think that it is enough, they start the skill intent, which makes a spec of it. Until then write none.";
-/// Begins what the agent hears when the user starts that skill.
-const STARTED: &str = "The user started the skill intent.";
+const FIND_OUT: &str = " Here the user finds out with you what there is to know, before that session's agent builds anything. Once they think that it is enough, they start that with /intent. Until then write no spec.";
 /// Where its spec goes. It isn't in the skill, so that no change to that can keep it from being found.
 const SHOW: &str = "Put the spec at the end of your answer, in a block that begins with ```intent and ends with ```. The user can change it there and pin it to the session, whose agent then goes by it.";
 /// The same in a session that is a draft in the tree.
-const SHOW_DRAFT: &str = "Put the spec at the end of your answer, in a block that begins with ```intent and ends with ```. It becomes the intent of this session, where the user can change it. An agent works on it here once they mark it as ready. If it is more than one agent should do at once, say in a sentence what it falls into, and that you can lay that out under this session.";
+const SHOW_DRAFT: &str = "Put the spec at the end of your answer, in a block that begins with ```intent and ends with ```. It becomes the intent of this session, where the user can change it. An agent works on it here once they mark it as ready. If it is more than one agent should do at once, say in a sentence what it falls into, and that /lay-out makes a session of each piece.";
 
 /// How much of the end of the other conversation a chat beside it begins with, in bytes.
 const TAIL: usize = 2_000;
@@ -150,16 +148,12 @@ fn says_something(text: &str) -> bool {
     })
 }
 
-/// What the agent hears when the user starts the skill intent, with the words behind it. `file` is
-/// read anew each time, since the user may have changed it. `draft` says that the session is one in
-/// the tree itself, and no chat beside another.
-pub(crate) fn intent_skill(file: Option<&Path>, words: &str, draft: bool) -> String {
-    let text = file.and_then(|f| fs::read_to_string(f).ok());
-    let text = text.unwrap_or_else(|| INTENT_TEXT.to_owned());
-    let body = split_front(&text).map_or(text, |(_, body)| body);
-    let from = file.map_or(String::new(), |f| format!(" It is in {}.", f.display()));
+/// What the agent hears when the user starts the skill intent, with the words behind it. `body` is
+/// what the skill says. `draft` says that the session is one in the tree itself, and no chat beside
+/// another.
+pub(crate) fn intent_skill(body: &str, words: &str, draft: bool) -> String {
     let show = if draft { SHOW_DRAFT } else { SHOW };
-    let told = aside(&format!("{STARTED}{from}\n\n{}\n\n{show}", body.trim()));
+    let told = aside(&format!("{}\n\n{body}\n\n{show}", started(INTENT)));
     format!("/intent {words}").trim_end().to_owned() + "\n\n" + &told
 }
 
@@ -298,7 +292,7 @@ fn asides(text: &str) -> impl Iterator<Item = &str> {
 
 /// Whether the user started the skill with this message.
 fn asks_for_intent(text: &str) -> bool {
-    asides(text).any(|a| a.starts_with(STARTED))
+    asides(text).any(|a| a.starts_with(&started(INTENT)))
 }
 
 impl Core {
@@ -386,9 +380,15 @@ impl Core {
                 "" => "session".to_owned(),
                 t => format!("session \"{t}\""),
             };
-            let mut text = format!(
-                "{ORIENTED} the user's {title}, which goes on by itself and hears nothing of what is said here."
-            );
+            let mut text = format!("{ORIENTED} the user's {title}.");
+            // The prompts of these say what such a chat is.
+            let told = self.profile.as_ref();
+            let known = told.is_some_and(|p| matches!(p.kind.as_str(), "ask" | "side" | "intent"));
+            if !known {
+                text.push_str(
+                    " That one goes on by itself and hears nothing of what is said here.",
+                );
+            }
             let tail = end_of(&said).replace(BEGIN, "< intent>");
             let at = at.display();
             if tail.is_empty() {
@@ -401,12 +401,10 @@ impl Core {
             } else {
                 text.push_str(&format!(" What was said there is in {at}, {lines} lines, kept up to date; search it, or read the part you need. This is its end, without what the tools gave:\n\n{tail}"));
             }
-            // The prompts of these say it.
-            let told = self.profile.as_ref();
-            if !told.is_some_and(|p| matches!(p.kind.as_str(), "ask" | "side" | "intent")) {
+            if !known {
                 text.push_str("\n\nYou share that session's folder. Look at whatever helps, and change files only if the user asks for it here.");
             }
-            if b.intent {
+            if b.intent && !known {
                 text.push_str(FIND_OUT);
             }
             out.push(text);

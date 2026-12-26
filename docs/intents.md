@@ -11,7 +11,7 @@ Your sessions are a tree: any session can have others under it. Each can have an
 
 **Finding out.** A session with an intent is a chat like any other. You find out there with its agent what there is to know: it reads, tries and talks things through. Once you know enough, `/intent` has it write the intent. The same agent then does the work, in the same session, so it knows all that was said.
 
-**A tree at once.** Ask the agent of a session to lay out a goal, or start its skill with `/lay-out`. It makes a draft under that session for each piece of the goal. Those that nobody can describe yet say what is open, and wait for you to find that out there. Nothing starts by itself, `/intents undo` takes back what was laid out last, and what you have changed since stays.
+**A tree at once.** Start the skill `/lay-out` in a session, with the goal behind it. It makes a draft under that session for each piece of the goal. Those that nobody can describe yet say what is open, and wait for you to find that out there. Nothing starts by itself, `/intents undo` takes back what was laid out last, and what you have changed since stays.
 
 A session that was never opened costs nothing: it has no process and asks no model.
 

@@ -1273,6 +1273,13 @@ fn the_model_can_ask_several_things_at_once() {
     );
     assert_eq!(fields(&p)[0].about, "Which one?");
     reply(&mut p, "6", Filled::new(), Reaction::Cancel);
+    // Some models write a list as a text.
+    let text = json!({"questions": "[{\"question\": \"Which?\", \"choices\": [\"a\", \"b\"]}]"});
+    ask(&mut p, "8", text);
+    assert!(
+        matches!(p.last(|e| matches!(e, Event::Question { .. })), Event::Question { choices, .. } if choices.len() == 2)
+    );
+    reply(&mut p, "8", Filled::new(), Reaction::Cancel);
     ask(&mut p, "7", json!({"questions": []}));
     assert!(!p.fx.results.pop().unwrap().2);
 }

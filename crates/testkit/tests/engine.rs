@@ -74,7 +74,7 @@ async fn a_task_from_start_to_end() {
     let size = w.model.last("system", Some(0)).len() + asked[0]["tools"].to_string().len();
     println!("{size} bytes");
     assert!(
-        size < 2800,
+        size < 2500,
         "the first request carries {size} bytes of prompt and tools"
     );
     let names: Vec<_> = asked[0]["tools"]
@@ -1253,10 +1253,8 @@ async fn a_long_turn_is_summarized_on_the_way() {
     s.turn("count").await;
     assert_eq!(compactions(&s), 1, "{}", s.told());
     let last = w.model.asked().last().unwrap().to_string();
-    assert!(
-        last.contains("KEPT") && last.contains("after") && !last.contains("2999"),
-        "{last}"
-    );
+    assert!(last.contains("KEPT") && !last.contains("2999"), "{last}");
+    assert!(s.told().contains(r"after\nexit 0"), "{}", s.told());
 }
 
 #[tokio::test]
@@ -1511,8 +1509,8 @@ async fn what_fills_the_context() {
         names,
         [
             "the prompt of profile \"full\"",
-            "folder, system and date",
-            "3 skills",
+            "folder and system",
+            "1 skill",
             "~/home/AGENTS.md",
             "the tool bash",
             "the tool agent",
@@ -1864,7 +1862,7 @@ async fn a_runtime_that_dies_halfway_through_a_pill_loses_nothing() {
 /// set up. New features don't get to add to it.
 #[tokio::test]
 async fn the_first_request_stays_small() {
-    for (profile, plain, big) in [("full", 685, 2290), ("lean", 945, 2550)] {
+    for (profile, plain, big) in [("full", 570, 2180), ("lean", 710, 2325)] {
         // The folders of a test have long names on a Mac, and are told three times.
         let more = if cfg!(target_os = "macos") { 60 } else { 0 };
         for (many, most) in [(false, plain + more), (true, big + more)] {

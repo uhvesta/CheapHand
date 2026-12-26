@@ -217,6 +217,9 @@ async fn an_intent_is_found_out_and_worked_through_in_one_chat() {
                 says("By card or by invoice?"),
                 says(spec),
                 call("progress", json!({"steps": [{"text": "Look", "state": "done"}, {"text": "Write", "state": "doing"}], "link": "https://github.com/o/r/pull/7"})),
+                // As some models write it.
+                call("progress", json!({"steps": "[\"Look\", {\"text\": \"Write\", \"state\": \"in_progress\"}]"})),
+                call("progress", json!({"steps": [{"text": "Look", "state": "done"}, {"text": "Write", "state": "nearly"}]})),
                 call("progress", json!({"later": {"title": "Tidy up", "open": "Which warnings?"}})),
                 done("The bank is asked."),
                 says("Bye."),

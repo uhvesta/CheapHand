@@ -301,6 +301,7 @@ fn with_vars(v: &mut Value, vars: &Map<String, Value>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::profile::Profile;
 
     #[test]
     fn a_plugins_hooks_know_its_folder() {
@@ -346,13 +347,15 @@ mod tests {
             k.skills.iter().all(|s| s.from == SkillFrom::Own) && k.mcp.is_empty(),
             "only its own"
         );
-        let facts = crate::prompt::Facts {
-            today: "2026-01-02".into(),
-            system: "Linux",
-        };
+        let facts = crate::prompt::Facts { system: "Linux" };
         let prompt_of = |c: &Config, k: &Kit| {
             let p = k.profiles.get("lean").unwrap().clone();
             let tools = crate::toolset::Toolset::of(&p, &k.profiles.tools, true, true, &[]);
+            // Those of a profile of the user's are listed where it says so.
+            let p = Profile {
+                prompt: p.prompt + "{tools}",
+                ..p
+            };
             crate::prompt::Prompts::gather(c, k, &facts).text(&p, &tools)
         };
         assert!(!prompt_of(&c, &k).contains("root rules") && k.profiles.tools.is_empty());
@@ -366,8 +369,8 @@ mod tests {
                 .find(s)
                 .unwrap_or_else(|| panic!("{s} isn't in {prompt}"))
         };
-        assert!(at("- ship: Ships.") < at("Date: 2026-01-02"));
-        assert!(at("Date: 2026-01-02") < at("- s: ") && at("root rules") < at("sub rules"));
+        assert!(at("- ship: Ships.") < at("System: "));
+        assert!(at("System: ") < at("- s: ") && at("root rules") < at("sub rules"));
     }
 
     /// Whoever has many plugins has many folders of skills. Asking of each skill whether it is in each
