@@ -65,11 +65,31 @@ pub struct Point {
     pub files: Vec<FileChange>,
 }
 
-/// A message that waits for the turn to end.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// What it is that waits.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum Waits {
+    /// A message for when the turn is over.
+    #[default]
+    Message,
+    /// A message for the model's next step.
+    Step,
+    /// A slash command.
+    Command,
+    /// Another model or effort.
+    Model { model: String, effort: String },
+}
+
+/// Something that was said and hasn't happened yet.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Queued {
     pub id: u64,
     pub text: String,
+    #[serde(default)]
+    pub what: Waits,
+    /// It came by itself, such as a message on a schedule.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub comes: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -270,8 +290,30 @@ pub enum Event {
     Idle {
         aborted: bool,
     },
+    /// All that waits, in the order in which it is done. `held`: after a stop or a failure it stays
+    /// until the user says something, or [`crate::Command::Force`].
     Queue {
         list: Vec<Queued>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        held: bool,
+    },
+    /// What `to` took back, for its message box. Without a text it was too late: the model has it.
+    TakenBack {
+        to: u64,
+        id: u64,
+        text: String,
+    },
+    /// The model never answered this message, which was taken back just as it went in: the
+    /// conversation is as if it hadn't been said.
+    Unsaid {
+        text: String,
+    },
+    /// All that was said before this slash command of `to` is done, so it does it now, and says so
+    /// with [`crate::Command::Done`].
+    Due {
+        to: u64,
+        id: u64,
+        line: String,
     },
     Title {
         text: String,
@@ -282,9 +324,12 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "String::is_empty")]
         failed: String,
     },
+    /// With `waited` it was asked for a while ago.
     ModelChanged {
         id: String,
         effort: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        waited: bool,
     },
     Mode {
         mode: AgentMode,
@@ -460,10 +505,13 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Way::is_none")]
         way: Way,
     },
-    /// The message before this is for the turn at work, and the model hasn't read it yet.
+    /// The message before this is for the sub-agent's turn at work, and the model hasn't read it yet.
+    /// What waits for the session itself is in [`Event::Queue`].
     Waits,
     /// The model reads the first of those messages now.
     Heard,
+    /// No summary is being written any more, and the conversation is as it was.
+    Uncompacted,
     /// The model broke off and is asked again: what it had written of its answer is void.
     Again,
     /// The call `call` of the `agent` tool started the session `child`, which goes its own way. With

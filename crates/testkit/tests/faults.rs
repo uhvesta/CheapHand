@@ -183,10 +183,13 @@ async fn a_message_to_the_turn_at_work_is_heard_at_its_next_step() {
     s.say("Paint the fence");
     s.until(|e| matches!(e, Event::ToolStart { .. })).await;
     s.say("be quick");
-    s.until(|e| matches!(e, Event::Heard)).await;
+    let waits = |e: &Event| matches!(e, Event::Queue { list, .. } if list.len() == 1);
+    s.until(waits).await;
+    // It shows as said once the model has it.
+    let is = |e: &Event| matches!(e, Event::User { text } if text == "be quick");
+    s.until(is).await;
     s.idle().await;
-    let heard = s.seen.iter().filter(|h| h.event == Event::Heard);
-    assert_eq!(heard.count(), 1);
+    assert_eq!(s.seen.iter().filter(|h| is(&h.event)).count(), 1);
 }
 
 #[tokio::test]
@@ -226,7 +229,7 @@ async fn nobody_at_the_address() {
     );
     // What waits doesn't go the same way.
     let left = |h: &&cheaphand_protocol::Happened| matches!(h.event, Event::Queue { .. });
-    let Some(Event::Queue { list }) = s.seen.iter().rfind(left).map(|h| &h.event) else {
+    let Some(Event::Queue { list, .. }) = s.seen.iter().rfind(left).map(|h| &h.event) else {
         panic!("{}", s.told())
     };
     assert_eq!(list.len(), 1, "{}", s.told());

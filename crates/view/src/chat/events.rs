@@ -589,12 +589,21 @@ impl Chat {
                 self.way_changes();
                 self.way = None;
                 self.busy = true;
+                self.said = false;
             }
             Event::Idle { aborted } => self.idle(aborted),
-            Event::Queue { list } => self.queue = list,
+            Event::Queue { list, held } => self.line_is(list, held),
+            Event::TakenBack { text, .. } => self.taken_back(&text),
+            Event::Unsaid { text } => {
+                let is = |e: &Entry| matches!(&e.body, Body::User(t) if *t == text);
+                if let Some(at) = self.entries.iter().rposition(is) {
+                    self.entries.remove(at);
+                }
+            }
+            Event::Due { id, line, .. } => self.is_due(id, &line),
             Event::Title { text } => self.title = text,
             Event::Models { list, failed } => self.models_are(list, &failed),
-            Event::ModelChanged { id, effort } => self.model_is(id, effort),
+            Event::ModelChanged { id, effort, waited } => self.model_is(id, effort, waited),
             Event::Mode { mode, permissions } => self.mode_is(mode, permissions),
             Event::Rules { list } => {
                 self.rules = list;
@@ -640,6 +649,7 @@ impl Chat {
                     self.since = self.now;
                 }
             }
+            Event::Uncompacted => self.compacting = false,
             Event::Compacted {
                 before,
                 after,
@@ -748,7 +758,10 @@ impl Chat {
             Event::SignedIn { login } => self.note(format!("Signed in as {login}.")),
             // The call that did it lists them already.
             Event::Note { text } if text.starts_with("Laid out ") && self.lists_laid() => {}
-            Event::Note { text } => self.note(text),
+            Event::Note { text } => {
+                self.plans = false;
+                self.note(text);
+            }
             Event::Again => {
                 let half = |at: &usize| matches!(self.entries[*at].body, Body::Answer(_));
                 if let Some(at) = self.at_work().filter(half) {
@@ -760,7 +773,10 @@ impl Chat {
                 self.unflash();
                 self.choosing = super::Choosing::default();
                 self.shows = None;
-                self.compacting = false;
+                (self.said, self.plans) = (false, false);
+                if self.does.is_some() {
+                    self.trip = None;
+                }
                 if self.busy {
                     self.notify(NoticeKind::Error, &text);
                 }
@@ -819,6 +835,7 @@ impl Chat {
         for c in std::mem::take(&mut self.after) {
             self.tell(c);
         }
+        self.go_on_behind();
     }
 
     /// The turn is over.
@@ -883,6 +900,7 @@ impl Chat {
             }
         }
         self.busy = false;
+        self.said = false;
         self.compacting = false;
         self.heard(true);
         self.nothing_asked();

@@ -670,9 +670,9 @@ $ cargo test  4.2s · 30 lines
 
 
 
-
   ~/shop                                                   goal, turn 3
-  next: then write the changelog
+  waits  then write the changelog
+  Waits for the turn to end · ↑ takes it back to edit · Alt-M sends now
 ╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
 ┃
 ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
@@ -781,6 +781,84 @@ $ cargo test  4.2s · 30 lines
 ┃
 ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
   Chat · Asks first · ⠸ Working 0s, Esc stops   12.3k/160k · gpt-x high
+
+=== messages wait for a sub-agent
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
+
+@ Find the Snake game and play it.
+
+
+
+
+
+
+  ~/shop
+  waits  notice how the game is not being played?
+         ok
+  Waits for the agent to finish · ↑ takes it back to edit
+  Alt-M sends now, the agent goes on
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Chat · Asks first · ⠸ Working 0s, 1 agent, Esc stops       12.3k/160k
+
+=== messages wait for a sub-agent, narrow
+╭────────────────────────────────────────────────╮
+│  cheaphand 0.2.0                               │
+│  ~/shop                                        │
+│                                                │
+│  /          commands, and /help for all of it  │
+│  @          name a file                        │
+│  !          run a command yourself             │
+│  Shift-Tab  chat, plan or autopilot            │
+│  Ctrl-P     what runs without asking           │
+╰────────────────────────────────────────────────╯
+
+@ Find the Snake game and play it.
+
+
+  ~/shop
+  waits  notice how the game is not being played?
+         ok
+  Waits for the agent to finish
+  ↑ takes it back to edit
+  Alt-M sends now, the agent goes on
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Chat · Asks first · ⠸ Working 0s, …  12.3k/160k
+
+=== messages, a command and a model wait
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+  ~/shop
+  waits  make it blue
+         and round
+         and small … 1 more line
+  then   /compact the colors
+  then   the model deep with low effort
+  Waits for the model's next step · ↑ takes the last back to edit
+  Alt-M sends now
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Chat · Asks first · ⠸ Working 0s, Esc stops        → deep low, queued
 
 === models
 ╭──────────────────────────────────────────────────────────────────────╮
@@ -955,8 +1033,7 @@ $ touch a && …  asks
 │                   │  Shift-Tab  chat, plan or autopilot              │
 │                   │  Ctrl-P     what runs without asking             │
 ╰──────────────────────────────────────────────────────────────────────╯
-
-  /            commands               Up, Ctrl-R   earlier messages
+  /            commands               Up, Ctrl-R   take back, or earlier
   @            name a file            Ctrl-G       write in your editor
   !            run a command          Ctrl-V       paste a picture
   Shift-Tab    chat, plan, autopilot  Ctrl-O       open or fold all
@@ -967,7 +1044,8 @@ $ touch a && …  asks
   Ctrl-C twice leave                  Ctrl-B       to the background
   Shift-Enter  new line, or Ctrl-J    PgUp, PgDn   scroll
   Ctrl-Q       send after this turn   Ctrl-L       draw anew
-  Ctrl-S       set the message aside  Ctrl-Z       put cheaphand aside
+  Alt-M        send it now            Ctrl-Z       put cheaphand aside
+  Ctrl-S       set the message aside
 ╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
 ┃
 ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀

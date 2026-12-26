@@ -27,7 +27,7 @@ pub use api::{
 pub use command::{BadCommand, Command, Decision, IntentTo, Keep};
 pub use event::{
     Choice, ContextPart, Event, FileChange, Happened, McpServer, ModelInfo, Point, Queued, Quota,
-    Rule, Schedule, TaskInfo, Way,
+    Rule, Schedule, TaskInfo, Waits, Way,
 };
 pub use intents::{
     Intent, IntentChange, Intents, Laid, Lot, NewIntent, Stage, Step, StepState, Waiting, Why,

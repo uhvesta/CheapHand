@@ -385,7 +385,7 @@ impl Hub {
                 to.clone_from(now);
                 "The last question and its answer are taken back.".to_owned()
             }
-            (Wish::Model(..), Event::ModelChanged { id, effort }) => {
+            (Wish::Model(..), Event::ModelChanged { id, effort, .. }) => {
                 format!("{id} {effort}").trim_end().to_owned() + " answers here from now on."
             }
             (_, Event::Error { text, .. } | Event::Note { text }) => text.clone(),

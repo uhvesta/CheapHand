@@ -19,7 +19,9 @@ mod show;
 mod spending;
 
 pub use brief::{Brief, Piece};
-pub use chat::{Chat, Effect, Goal, Leaving, Next, Notice, NoticeKind, Usage};
+pub use chat::{
+    Chat, Effect, Goal, Leaving, Next, Notice, NoticeKind, Usage, Waiting, When, Which,
+};
 pub use code::{DiffPainter, MOST_CODE, Painted, Painter, Token, guess, highlight, lang_of};
 pub use commands::{Builtin, builtins};
 pub use entry::{Body, Call, CallState, Entry, Made, Pill, Shown, Step};

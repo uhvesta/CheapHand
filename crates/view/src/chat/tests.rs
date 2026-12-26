@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use super::*;
 
 mod beside;
+mod line;
 mod pasted;
 
 const S: &str = "s1";
@@ -653,11 +654,22 @@ fn the_queue_can_be_taken_back() {
         list: vec![Queued {
             id: 7,
             text: "later".into(),
+            ..Queued::default()
         }],
+        held: false,
     });
     assert!(t.0.recall(true));
+    let asks = t.asks();
+    assert_eq!(
+        (asks[0].0.as_str(), &asks[0].1["id"]),
+        ("session.take_back", &json!(0))
+    );
+    t.on(Event::TakenBack {
+        to: 1,
+        id: 7,
+        text: "later".into(),
+    });
     assert_eq!(t.0.draft(), "later");
-    assert_eq!(t.asks()[0].1["id"], 7);
 }
 
 #[test]
@@ -715,6 +727,7 @@ fn a_model_is_picked_with_its_effort() {
     t.on(Event::ModelChanged {
         id: "m2:long".into(),
         effort: "high".into(),
+        waited: false,
     });
     assert!(t.asks().is_empty());
     // It is one line still, and stands on what is in use.
@@ -1033,8 +1046,9 @@ fn a_server_that_is_killed_takes_nothing_along() {
     let list = vec![Queued {
         id: 1,
         text: "then that".into(),
+        ..Queued::default()
     }];
-    t.on(Event::Queue { list });
+    t.on(Event::Queue { list, held: false });
     t.0.typed("not sent", 8);
     t.0.lost();
     t.0.reconnect();
@@ -1099,7 +1113,7 @@ fn a_session_that_never_starts_keeps_no_message() {
     t.on(Event::error("There is no runtime."));
     t.0.typed("more", 4);
     t.on(Event::Stopped);
-    assert_eq!(t.0.waiting().count(), 0);
+    assert_eq!(t.0.line().len(), 0);
     assert_eq!(t.0.draft(), "first\n\nmore");
     t.0.submit(false);
     assert!(method(&t.asks()).contains(&"session.open"));
@@ -1114,7 +1128,7 @@ fn what_was_on_its_way_is_sent_again() {
     t.0.submit(false);
     t.0.lost();
     t.0.reconnect();
-    assert_eq!(t.0.waiting().collect::<Vec<_>>(), ["now"]);
+    assert_eq!(t.0.line()[0].text, "now");
 }
 
 #[test]
@@ -1250,6 +1264,7 @@ fn names_from_elsewhere_do_what_they_do_there() {
         (&json!("notify"), &json!("off"))
     );
     // The user's own command of that name is the one that is meant.
+    t.on(Event::Idle { aborted: false });
     t.0.folder.commands = vec![Kept {
         name: "notifications".into(),
         ..Kept::default()

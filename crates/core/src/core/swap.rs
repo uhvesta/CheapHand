@@ -135,19 +135,51 @@ impl Core {
     /// The conversation stays as it is.
     pub(super) fn not_compacted(&mut self, why: &str, now: u64, fx: &mut Fx) {
         self.put = None;
+        self.wording = false;
         // Not again until there is clearly more of it.
         self.floor = self.context + self.context / 10;
+        if std::mem::take(&mut self.given_up) {
+            fx.note("Not summarized. The conversation is as it was.");
+            fx.events.push(Event::Uncompacted);
+            return self.compacted(now, fx);
+        }
         let why = if why.is_empty() {
             String::new()
         } else {
             format!(": {why}")
         };
         fx.error(format!("The conversation couldn't be summarized{why}"));
+        fx.events.push(Event::Uncompacted);
         self.compacted(now, fx);
+    }
+
+    /// The user wants no summary after all. One that is there already goes in.
+    pub(super) fn give_up_summary(&mut self, fx: &mut Fx) {
+        let writes = self.compacting && self.stage == Stage::None;
+        if !writes && self.stage != Stage::Squeezing {
+            return;
+        }
+        self.given_up = true;
+        let params = self.of(json!({}));
+        fx.call("session.history.abortManualCompaction", params, Ask::GiveUp);
+    }
+
+    /// Whether the runtime stopped it.
+    pub(super) fn gave_up(&mut self, r: &Value, now: u64, fx: &mut Fx) {
+        if !self.given_up {
+        } else if std::mem::take(&mut self.wording) {
+            // Nothing stops a question, but its answer isn't waited for.
+            self.pill_no += 1;
+            self.not_compacted("", now, fx);
+        } else if r["aborted"] == false {
+            // It was asked for a moment ago and hasn't begun.
+            self.give_up_summary(fx);
+        }
     }
 
     /// Goes on after a summary, whatever came of it.
     pub(super) fn compacted(&mut self, now: u64, fx: &mut Fx) {
+        self.given_up = false;
         self.in_place();
         if self.stage == Stage::Squeezing {
             return self.swapped(now, fx);
@@ -351,9 +383,8 @@ impl Core {
         self.mind_intent();
         // These were dropped with the step that was stopped for this.
         let steered = std::mem::take(&mut self.steered);
-        if self.stopping {
-            self.not_heard(steered, fx);
-        } else {
+        self.take_all_from(fx);
+        if !self.stopping {
             self.parked.splice(0..0, steered);
         }
         if std::mem::take(&mut self.compacting) {
@@ -398,6 +429,7 @@ impl Core {
             self.stage = Stage::None;
             self.compacting = false;
             fx.error(format!("The model can't go on: {why}"));
+            fx.events.push(Event::Uncompacted);
             self.turn_over(true, now, fx);
             return self.flush_waiting(now, fx);
         };
@@ -463,6 +495,7 @@ impl Core {
             return self.compacted(now, fx);
         }
         self.compacting = false;
+        fx.events.push(Event::Uncompacted);
         self.turn_over(true, now, fx);
         self.flush_waiting(now, fx);
     }

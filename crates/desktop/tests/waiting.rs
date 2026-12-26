@@ -1,0 +1,100 @@
+//! What was said while the model works stands over the message box until it is its turn.
+
+extern crate gpui_kit as gpui;
+
+mod scene;
+
+use cheaphand_desktop::beside::What;
+use cheaphand_desktop::desk::Action;
+use cheaphand_protocol::{Event, Queued, Waits};
+use scene::{Scene, answer, user};
+use serde_json::json;
+
+fn one(id: u64, text: &str, what: Waits) -> Queued {
+    Queued {
+        id,
+        text: text.into(),
+        what,
+        comes: false,
+    }
+}
+
+fn queue(list: Vec<Queued>, held: bool) -> Event {
+    Event::Queue { list, held }
+}
+
+fn works() -> Scene {
+    let mut s = Scene::sized(1280., 800., "light").readied();
+    s.all([
+        user("Rename the parser"),
+        Event::Busy,
+        answer("Looking at who uses it."),
+    ]);
+    s
+}
+
+fn all() -> Vec<Queued> {
+    let quick = Waits::Model {
+        model: "quick".into(),
+        effort: "low".into(),
+    };
+    vec![
+        one(
+            1,
+            "Leave the tests alone\nand the README\n\nand the docs\nand what is made",
+            Waits::Step,
+        ),
+        one(2, "/compact the parser", Waits::Command),
+        one(3, "/model quick low", quick),
+        one(4, "Then make it faster", Waits::Message),
+    ]
+}
+
+#[test]
+fn what_waits_is_seen_taken_back_and_sent_now() {
+    let mut s = works();
+    s.on(queue(all(), false));
+    s.check("waits");
+    // The arrow brings the last one back into the empty box.
+    s.press("up");
+    // Which that is, the server knows best.
+    assert_eq!(s.asked("session.take_back").pop().unwrap()["id"], 0);
+    // With words in the box they stay, and go now with what waits.
+    s.write("One more thing");
+    s.press("alt-m");
+    assert_eq!(s.asked("session.prompt").len(), 1);
+    assert_eq!(s.asked("session.force").len(), 1);
+    assert_eq!(s.drafts().0, "");
+    // The cross of one takes that one.
+    s.click(1116., 614.);
+    assert_eq!(s.asked("session.take_back").last().unwrap()["id"], 2);
+    s.click(1093., 690.);
+    assert_eq!(s.asked("session.force").len(), 2);
+    // After a stop it is held.
+    s.on(Event::Idle { aborted: true });
+    s.on(queue(all(), true));
+    s.check("waits-held");
+}
+
+#[test]
+fn what_waits_in_a_side_chat_is_there() {
+    let mut s = works();
+    s.send(Action::Beside(Some(What::Side)));
+    s.happened("s2", scene::ready().into());
+    s.write("why?");
+    s.press("enter");
+    s.happened("s2", Event::Busy.into());
+    s.happened(
+        "s2",
+        scene::start("1", "agent", "Look for the reason").into(),
+    );
+    s.write("and how?");
+    s.press("enter");
+    let list = vec![one(1, "and how?", Waits::Step)];
+    s.happened("s2", queue(list, false).into());
+    s.check("waits-beside");
+    s.press("up");
+    assert_eq!(s.asked("session.take_back").pop().unwrap()["session"], "s2");
+    s.press("alt-m");
+    assert_eq!(s.asked("session.force"), [json!({"session": "s2"})]);
+}

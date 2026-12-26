@@ -305,14 +305,19 @@ impl Chat {
         }
     }
 
-    /// The session has another model. The bottom line shows it, so it only says
-    /// it for a moment.
-    pub(super) fn model_is(&mut self, id: String, effort: String) {
+    /// The session has another model. The bottom line shows it, so it only says it for a moment;
+    /// but where that `waited`, the conversation says from where on it holds.
+    pub(super) fn model_is(&mut self, id: String, effort: String, waited: bool) {
         let name = with_effort(&self.short_name(&id), &effort);
         self.model = id;
         self.effort = effort;
         self.choosing = Choosing::default();
-        self.flash(format!("The model is {name} now."));
+        let text = format!("The model is {name} now.");
+        if waited {
+            self.note(text);
+        } else {
+            self.flash(text);
+        }
     }
 
     /// `/model NAME EFFORT`, with `long` for more context, each but the name left out at will.

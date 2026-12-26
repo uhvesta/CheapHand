@@ -439,8 +439,9 @@ impl Shell {
             self.how_it_runs(&b.chat, cx).into_any_element()
         };
         let card = self.paste_card(&b.chat, true, cx);
+        let line = self.waiting(&b.chat, cx);
         let empty = b.chat.draft().trim().is_empty();
-        let stops = b.chat.busy && empty && b.chat.questions.is_empty();
+        let stops = (b.chat.busy || b.chat.compacting) && empty && b.chat.questions.is_empty();
         let (picture, it) = if stops {
             ("stop", Do::Stop)
         } else {
@@ -465,6 +466,7 @@ impl Shell {
             .px(px(24.))
             .pb(px(8.))
             .children(card)
+            .children(line)
             .child(
                 div()
                     .pl(px(14.))

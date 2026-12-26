@@ -22,6 +22,8 @@ pub(super) struct Login {
     /// Nobody was signed in when last asked; `looking` while that is asked again.
     pub signed_out: bool,
     pub looking: bool,
+    /// It was, for the message that comes next.
+    pub looked: bool,
 }
 
 impl Core {
@@ -123,6 +125,7 @@ impl Core {
     /// runtime says so then.
     pub(super) fn looked(&mut self, now: u64, fx: &mut Fx) {
         self.login.looking = false;
+        self.login.looked = true;
         self.flush_waiting(now, fx);
     }
 

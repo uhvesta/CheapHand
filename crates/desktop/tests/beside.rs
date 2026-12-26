@@ -296,6 +296,7 @@ fn a_side_chat_has_its_own_model() {
         Event::ModelChanged {
             id: "quick:long".into(),
             effort: "high".into(),
+            waited: false,
         }
         .into(),
     );

@@ -387,12 +387,18 @@ impl Engine {
     }
 
     /// The user stopped the turn: everything ends but what is in the background.
-    pub(super) async fn stop_all(&mut self) {
+    /// With `leave` the user's own commands go on.
+    pub(super) async fn stop_all(&mut self, leave: bool) {
         const WHY: &str = "stopped by the user";
         // The sub-agents' turns stop before their commands, so no result starts a new step.
         self.stop_subs(WHY);
+        // Those in the background go on, with their commands.
+        let subs: Vec<_> = self.subs.iter().map(|s| s.core.session.clone()).collect();
+        let goes_on = |who: &String| subs.contains(who);
         for (who, spec) in std::mem::take(&mut self.held) {
-            if who == self.core.session {
+            if goes_on(&who) {
+                self.held.push((who, spec));
+            } else if who == self.core.session {
                 self.tell(Event::ToolEnd {
                     id: spec.call,
                     ok: false,
@@ -401,8 +407,11 @@ impl Engine {
                 });
             }
         }
-        let subs_too = |j: &Running| j.task.is_none();
-        self.stop_jobs(WHY, subs_too).await;
+        let stops = |j: &Running| {
+            let own = leave && j.spec.runner != Runner::Model;
+            j.task.is_none() && !goes_on(&j.who) && !own
+        };
+        self.stop_jobs(WHY, stops).await;
     }
 
     /// Ends whatever the session `who` left running.
