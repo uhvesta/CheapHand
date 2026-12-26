@@ -205,7 +205,15 @@ impl Intents {
                         l.id = (*id).clone();
                         not.extend(self.keeps(i, l).err());
                     }
-                    _ => not.push(format!("{} isn't one of those under this session.", l.id)),
+                    ([], _) => not.push(format!("{} isn't one of those under this session.", l.id)),
+                    (many, _) => {
+                        let ids: Vec<_> = many.iter().map(|id| short(id)).collect();
+                        not.push(format!(
+                            "{} can be any of {}. Give the id of the one that you mean.",
+                            l.id,
+                            ids.join(", ")
+                        ));
+                    }
                 }
             }
             self.name_whole(by, &mut l.under, not);
@@ -259,6 +267,18 @@ impl Intents {
         let id = if l.id.is_empty() {
             if !alone {
                 self.may_split(by, parent, lot)?;
+            }
+            // As when the agent runs the same command again.
+            let same = |i: &&Intent| {
+                (&*i.title, &*i.text, &*i.open)
+                    == (&*title_line(&l.title), l.intent.trim(), l.open.trim())
+            };
+            if let Some(i) = self.under(parent).find(same) {
+                return Err(format!(
+                    "\"{}\" ({}) is there already, word for word. Give only what is new, or name that one by its id.",
+                    i.title,
+                    short(&i.id)
+                ));
             }
             let id = new();
             let n = NewIntent {
@@ -595,6 +615,21 @@ mod tests {
         assert!(no.unwrap_err().contains("is over"));
         let no = lay(&mut t, r#"{"id": "s", "intent": "x"}"#).unwrap_err();
         assert!(no.contains("isn't one of those"), "{no}");
+    }
+
+    #[test]
+    fn the_same_isnt_laid_out_twice() {
+        let mut t = session();
+        lay(&mut t, SHOP).unwrap();
+        let was = t.clone();
+        let no = lay(&mut t, SHOP).unwrap_err();
+        assert!(no.contains("\"Pay\" (2-id) is there already"), "{no}");
+        assert_eq!(t, was);
+        // Another one may have the same title, and then only its id names it.
+        let other = r#"{"title": "Pay", "open": "In cash?", "by_yourself": true}"#;
+        lay(&mut t, other).unwrap();
+        let no = lay(&mut t, r#"{"id": "Pay", "open": "How?"}"#).unwrap_err();
+        assert!(no.contains("Pay can be any of 2-id, 5-id."), "{no}");
     }
 
     #[test]
