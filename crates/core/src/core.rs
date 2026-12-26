@@ -7,6 +7,7 @@ mod cut;
 mod drive;
 mod events;
 mod form;
+mod glance;
 pub(crate) mod instruct;
 mod intent;
 mod line;
@@ -283,6 +284,8 @@ pub(crate) struct Outgoing {
 #[derive(Debug, Default)]
 pub(crate) struct Fx {
     pub events: Vec<Event>,
+    /// How many of these tell what was said before the session was opened, once that is known.
+    pub past: Option<usize>,
     /// To be done as if the user gave them now, one after the other.
     pub commands: Vec<Command>,
     pub calls: Vec<Outgoing>,
@@ -473,11 +476,10 @@ pub(crate) struct Core {
     /// Pictures that messages may name, with their full paths.
     pub images: HashMap<String, PathBuf>,
     resuming: bool,
-    /// The message whose turn's files are to be shown next.
-    due: String,
-    /// What the user ran themselves, and the message after which that is to be shown next.
+    /// How far the records are told.
+    walk: glance::Walk,
+    /// What the user ran themselves.
     pub own: Vec<own::OwnCall>,
-    own_after: String,
     old_points: Vec<Point>,
     /// The conversation as the model sees it.
     items: Items,
@@ -580,8 +582,6 @@ pub(crate) struct Core {
     /// What it used, and whether the user's next message begins another turn.
     pub ledger: Ledger,
     new_turn: bool,
-    /// The message whose turn's cost is to be told next.
-    due_cost: String,
     /// The last message came from another session.
     guest: bool,
     /// The sessions that calls were found to be about when they were asked about.

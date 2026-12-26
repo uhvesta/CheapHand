@@ -49,7 +49,7 @@ use crate::core::{
     AgentSpec, Ask, Beside, Core, CoreOptions, Fx, JobSpec, LOGIN_TO, Outgoing, Work, intent_skill,
     load_own, rules_of, tier_of,
 };
-use crate::elsewhere::{FROM_CLI, TOLD};
+use crate::elsewhere::{FROM_CLI, TOLD, kept_in};
 use crate::job::News;
 use crate::json::Json;
 use crate::judge::judge;
@@ -93,6 +93,8 @@ pub struct Start {
     pub cwd: PathBuf,
     /// The session to resume, or empty for a new one.
     pub resume: String,
+    /// How many turns the end of what was said in it has at least, which is told at once.
+    pub glance: usize,
     /// What was asked for in place of the settings. A session that is resumed keeps its own model,
     /// effort, mode and permissions otherwise.
     pub model: String,
@@ -167,6 +169,9 @@ pub struct Agent {
     pub words: mpsc::UnboundedSender<Word>,
     /// What chats beside it are held to, until it says something else.
     pub bounds: Bounds,
+    /// For one that is resumed, the end of what was said in it, to be shown until [`Event::Past`] says
+    /// all of it. It is empty where nothing can be told yet.
+    pub glance: Option<Vec<Event>>,
 }
 
 impl Agent {
@@ -731,6 +736,8 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         whole: !hook_dirs.is_empty(),
     };
     let bounds = core.bounds();
+    let records = || kept_in(&s.env).join(&s.resume).join("events.jsonl");
+    let glance = core.resumes().then(|| core.glance(&records(), s.glance));
     let runtimes = s.runtimes;
     let rests = Rests::after(s.rests);
     // It goes to its task as one piece: whatever a task is given it has room for until its end, also
@@ -802,6 +809,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         wants: from_agent,
         words,
         bounds,
+        glance,
     })
 }
 
@@ -1310,7 +1318,7 @@ impl Engine {
     }
 
     /// Does what the core of session `who` wants done.
-    async fn apply(&mut self, who: &str, fx: Fx) {
+    async fn apply(&mut self, who: &str, mut fx: Fx) {
         let mine = who == self.core.session;
         let has = |f: fn(&Event) -> bool| fx.events.iter().any(f);
         let save = has(|e| {
@@ -1379,6 +1387,10 @@ impl Engine {
         // Whoever hears of the copy opens it at once.
         if let Some(b) = fx.branched.filter(|_| mine) {
             self.branched(b);
+        }
+        if let Some(n) = fx.past.filter(|_| mine) {
+            let events = fx.events.drain(..n).collect();
+            self.tell(Event::Past { events });
         }
         for e in fx.events {
             if self.writes.on()

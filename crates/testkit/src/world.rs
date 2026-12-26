@@ -161,8 +161,14 @@ impl Session {
                     self.told()
                 )
             };
-            self.seen.push(h.clone());
-            if fits(&h.event) {
+            // What was said before comes in one piece.
+            let all = match h.event {
+                Event::Past { events } => events.into_iter().map(Happened::from).collect(),
+                _ => vec![h],
+            };
+            let first = all.iter().find(|h| fits(&h.event)).cloned();
+            self.seen.extend(all);
+            if let Some(h) = first {
                 return h;
             }
         }

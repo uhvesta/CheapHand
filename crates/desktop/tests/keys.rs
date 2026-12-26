@@ -63,7 +63,8 @@ fn a_conversation_scrolls_with_the_keys() {
     s.calm();
     assert!(!s.follows(), "it stays where it was scrolled to");
     s.press("pagedown pagedown");
-    s.calm();
+    s.frames();
+    s.frames();
     assert!(s.follows());
     s.press("ctrl-home");
     s.calm();
@@ -99,6 +100,20 @@ fn a_page_is_a_page_in_a_long_conversation() {
         before.last().unwrap() + 2 >= end[0],
         "nothing is left out: {before:?} {end:?}"
     );
+    // Nor where the keys come faster than the pictures.
+    s.press("pageup pageup");
+    s.frames();
+    s.frames();
+    let up = shown(&mut s);
+    let size = before.len();
+    let far = before[0] - up[0];
+    assert!(
+        (size as u64..=3 * size as u64).contains(&far),
+        "{up:?} {before:?}"
+    );
+    s.press("pagedown pagedown pagedown");
+    s.frames();
+    s.frames();
     s.press("pagedown");
     s.frames();
     assert_eq!(shown(&mut s).last(), end.last());

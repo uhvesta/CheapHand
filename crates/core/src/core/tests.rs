@@ -9,6 +9,7 @@ use crate::mcp::ServersOff;
 use crate::runtime::CantOpen;
 use crate::served::{Served, served};
 
+mod glance;
 mod line;
 
 /// A session with the runtime played by the test.

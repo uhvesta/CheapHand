@@ -14,9 +14,9 @@ use cheaphand_desktop::look::{Assets, fonts};
 use cheaphand_desktop::shell::{Shell, bind_keys};
 use cheaphand_desktop::world::{Desktop, Link, Server, World};
 use cheaphand_protocol::{
-    About, AboutChange, AgentMode, Attachment, AttachmentKind, Event, FileChange, Happened, Haul,
-    Intent, IntentChange, Intents, KindsView, NoteChange, OpenSession, Permissions, Said,
-    SessionEntry, SettingKind, SettingView, SettingsView, Standing, Stands, Take, Thread,
+    About, AboutChange, AgentMode, Attachment, AttachmentKind, Earlier, Event, FileChange,
+    Happened, Haul, Intent, IntentChange, Intents, KindsView, NoteChange, OpenSession, Permissions,
+    Said, SessionEntry, SettingKind, SettingView, SettingsView, Standing, Stands, Take, Thread,
     addressed,
 };
 use cheaphand_view::Notice;
@@ -77,6 +77,8 @@ pub struct Outside {
     /// Why nothing about comments is done.
     pub refuses: Mutex<String>,
     pub intents: Mutex<Intents>,
+    /// What was said in the session `long` before what is sent of it.
+    pub earlier: Mutex<Vec<Happened>>,
     /// The session that is to go, which was asked for last, and what was done with it.
     pub haul: Mutex<Haul>,
     pub hauled: Mutex<Vec<String>>,
@@ -96,7 +98,15 @@ impl Outside {
                     resume.to_owned()
                 };
                 let intent = whole(&self.intents).of(&id).is_some();
-                json!({"session": id, "intent": intent})
+                let earlier = whole(&self.earlier).len();
+                let before = if id == "long" { earlier } else { 0 };
+                json!({"session": id, "intent": intent, "before": before})
+            }
+            "session.earlier" => {
+                let end = params["before"].as_u64().unwrap() as usize;
+                let from = end.saturating_sub(40);
+                let page = &whole(&self.earlier)[from..end];
+                serde_json::from_str(&Earlier::text(page, from as u64)).unwrap()
             }
             "intents.get" => serde_json::to_value(&*whole(&self.intents)).unwrap(),
             "intents.add" => {

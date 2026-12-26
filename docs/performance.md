@@ -15,7 +15,7 @@ What a user waits for, and the most it may take. The tests check every limit on 
 | Memory of the window and of the server | 50 MB each | 12 and 17 MB |
 | The same after 200 turns | 50 MB each | 12 and 19 MB |
 | Another window on that session, until its end shows | 0.5 s | 0.02 s |
-| Opening a session of 3,000 turns again, until its end shows | 4 s | 0.5 s |
+| Opening a session of 3,000 turns again, until its end shows | 0.5 s | 0.1 s |
 | Memory of the server then | 35 MB | 21 MB |
 | A key after an `@`, in a project of 100,000 files | 16 ms | 3 to 12 ms |
 | Prompt and tools in the first request | 3,500 bytes, about 870 tokens | 3,233 bytes, about 800 tokens |
@@ -55,6 +55,18 @@ Measured by hand, on the same machine while it had other work:
 - The output of commands that was too long for the model stays for 14 days in `~/.cheaphand`, a gigabyte of it at most, not counting that of the last day.
 
 After 1,500 turns in one session, the window takes 16 MB and the server 29 MB. A second window shows the end of it after 0.1 s.
+
+## Long sessions
+
+A session opens at its end, and that takes the same time however long it is. The server reads the last half a megabyte of its record and shows it, while the Copilot runtime still reads all of it for the next turn. What was said before comes in pages, each asked for long before it is in view, so scrolling up neither waits nor jumps. From Enter in a list of sessions until the last answer shows, with 0.2.415 for comparison:
+
+| | Terminal, no server yet | Before | Terminal | Before | Desktop app | Before |
+|---|---|---|---|---|---|---|
+| 3 turns | 47 ms | 102 ms | 21 ms | 67 ms | 55 ms | 252 ms |
+| 1,500 turns | 43 ms | 489 ms | 21 ms | 477 ms | 63 ms | 625 ms |
+| 20,000 turns | 47 ms | 10.6 s | 22 ms | 7.2 s | 63 ms | 11.5 s |
+
+The desktop app is one that was open before the server ran. A picture while scrolling takes the terminal 2 ms, and one in a hundred more than 3 ms. The very begin of 1,500 turns shows 0.15 s after Ctrl-Home. Looking for a word gets all of the session first, and so does copying an earlier answer that isn't here yet.
 
 ## Many sessions at once
 

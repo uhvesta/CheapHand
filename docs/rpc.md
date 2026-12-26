@@ -182,6 +182,7 @@ Any number of sessions can be open. Up to 16 share a process of the Copilot runt
 
 - `resume` takes up a saved session, with its earlier messages as events before `ready`. A message that the model hadn't read when the session was closed is among them, and goes along with the next one. For a session of Copilot CLI it makes a copy and opens that; `session` in the answer is the id of the copy, and nothing is changed in the original. If it is open already the client joins it (`joined` is `true`) and gets everything that happened there so far, a question that waits included; `past` says how many events that is. `turns` says how many turns are over that nobody has seen, and `works` for how many milliseconds the one that runs has gone on.
 - `env` is an object of environment variables for the session: its commands get it, and the sign-in is looked for in it (a token, or `gh` on its `PATH`). Without it the server's own is used, which is seldom what a user expects.
+- With `last` only the end of what was said comes as events, with so many things of it at least (`0` for about two windows full), and the rest in pages. `before` in the answer says how many things there are further up; `session.earlier` has them. A session that isn't open yet is answered at once: its end is read from the runtime's file while the runtime still starts, and `glance` says so. `ready` comes once the session takes messages, after what the file didn't have yet. Until then `before` may be `0` though there is more, which `earlier` tells, and it does too where the runtime says something else than the file. A server that doesn't know `last` sends everything, and one that isn't asked for it does, too.
 - Closing the connection leaves every session it watched.
 
 Commands all take `session`:
@@ -189,6 +190,7 @@ Commands all take `session`:
 | Method | Parameters | What it does |
 |---|---|---|
 | `session.prompt` | `text`, `queue` | Sends a message. While the model works, it reaches the model at its next step, or with `queue` once the turn is over. Until then it waits, and another one joins it. A picture named as `@PATH` in it (`@"PATH"` with spaces) is sent along. A long text that was pasted stands in `text`, here and in every event with it, as `<pasted lines="60">`, a line end, the text, a line end and `</pasted>`, where `lines` counts the line ends in the text and one more, so that its end is found by counting. The model gets it like that, or of one with more than 40,000 characters its beginning and the path of a file with all of it |
+| `session.earlier` | `before` (from the answer to `session.open`, the event `earlier` or the page before), `size` (optional: about how many bytes) | The answer is a page of what was said before that: `events`, each as the event itself would have in its `params`, but for the `session`, and `before` for the next page, or `0` where there is none. Once the session has ended it is an error. A page begins with a message, an answer or a tool call, and has all that belongs to its calls, also what came of them after it |
 | `session.unqueue` | `id` | Takes away something that waits |
 | `session.take_back` | `id` (optional) | The same, and `taken_back` brings its text to the client that asked. Without `id` it is what the user said last |
 | `session.later` | `line`, `then` (commands, each with its `method` without `session.`, optional) | Does something once all that was said before it is done: the commands in `then`, or without any, `due` tells the client that asked to do it. `line` is what the list shows |
@@ -247,6 +249,7 @@ Each is a notification `event`, whose `params` have `session` and `event`, the n
 | `sent` | `at` | When that was, in milliseconds of Unix time |
 | `busy`, `idle` | `aborted` (of `idle`) | The model's turn begins and ends |
 | `delta`, `thinking` | `text` | Pieces of the answer and of the model's reasoning |
+| `earlier` | `before` | For a client that asked for `last`: what it was shown of the past is not it, or wasn't there. It goes, and what comes next takes its place, with so many things before it |
 | `answer` | `text` | The whole message that the `delta`s before it made |
 | `again` | | The model broke off and is asked again: the `delta`s since the last `answer` are void |
 | `tool_start` | `id`, `tool`, `args` | A tool call; for `bash`, `args` is the command. The tool `!` is the user's own command |

@@ -2,7 +2,7 @@
 
 use cheaphand_text::plain_message;
 
-use crate::chat::Chat;
+use crate::chat::{Chat, Whole};
 
 /// A place where the words are: the entry, and which of the places in it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,6 +25,10 @@ impl Chat {
     /// Goes to the last place that has `what`, and with nothing to the one before the last found.
     /// What is folded is looked through too, and opened.
     pub fn find(&mut self, what: &str) {
+        if self.is_part() && !(what.is_empty() && self.sought.is_none()) {
+            self.flash("Looking through all that was said before, too.");
+            return self.once_whole(Whole::Find(what.to_owned()));
+        }
         let (want, before) = match (&self.sought, what) {
             (None, "") => return self.write_find(),
             (Some((w, at)), "") => (w.clone(), Some(*at)),

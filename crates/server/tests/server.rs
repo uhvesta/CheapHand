@@ -2315,3 +2315,204 @@ async fn what_an_agent_didnt_hear_before_its_session_was_closed_it_hears_after()
     assert!(sent.contains("`echo one; sleep 60`, ended when the session was closed"));
     r.end(&f).await;
 }
+
+/// A session of many turns as the runtime keeps it.
+fn long_session(r: &Rig, id: &str, turns: usize) {
+    let mut n = 0;
+    let mut event = |kind: &str, data: Value| {
+        let of = (n > 0).then(|| format!("00000000-0000-4000-8000-{:012}", n - 1));
+        let e = json!({"type": kind, "data": data, "id": format!("00000000-0000-4000-8000-{n:012}"), "timestamp": "2026-12-25T10:00:00.000Z", "parentId": of});
+        n += 1;
+        format!("{e}\n")
+    };
+    let work = r.w.path("work");
+    let mut all = event(
+        "session.start",
+        json!({"sessionId": id, "version": 1, "producer": "copilot-agent", "copilotVersion": "1.0.129", "startTime": "2026-12-25T10:00:00.000Z", "selectedModel": "scripted", "context": {"cwd": work}}),
+    );
+    for i in 0..turns {
+        let (call, output) = (format!("c{i}"), "one more line\n".repeat(200));
+        for (kind, data) in [
+            (
+                "user.message",
+                json!({"content": format!("ask {i}"), "messageId": format!("m{i}"), "delivery": "idle"}),
+            ),
+            ("assistant.turn_start", json!({"turnId": "0"})),
+            (
+                "assistant.message",
+                json!({"messageId": format!("a{i}"), "content": "", "model": "scripted", "toolRequests": [{"toolCallId": call, "name": "bash", "arguments": {"command": "ls"}, "type": "function"}]}),
+            ),
+            (
+                "tool.execution_start",
+                json!({"toolCallId": call, "toolName": "bash", "arguments": {"command": "ls"}, "turnId": "0"}),
+            ),
+            (
+                "tool.execution_complete",
+                json!({"toolCallId": call, "success": true, "turnId": "0", "result": {"content": output}}),
+            ),
+            (
+                "assistant.message",
+                json!({"messageId": format!("b{i}"), "content": format!("answer {i}"), "model": "scripted", "toolRequests": []}),
+            ),
+            ("assistant.turn_end", json!({"turnId": "0"})),
+        ] {
+            all += &event(kind, data);
+        }
+    }
+    r.w.write(&format!("copilot/session-state/{id}/events.jsonl"), &all);
+    let about = format!(
+        "id: {id}\ncwd: {}\nclient_name: cheaphand\nname: long\ncreated_at: 2026-12-25T10:00:00.000Z\n",
+        work.display()
+    );
+    r.w.write(
+        &format!("copilot/session-state/{id}/workspace.yaml"),
+        &about,
+    );
+    let own = json!({"cwd": work, "title": "long", "model": "scripted", "mode": "chat", "permissions": "all", "used": 1, "created": 1});
+    r.w.write(
+        &format!("home/sessions/{id}/session.json"),
+        &own.to_string(),
+    );
+}
+
+impl Front {
+    /// Opens a session, and tells what was sent of what was said by the time that it is ready.
+    async fn opened(&mut self, o: &OpenSession) -> (cheaphand_protocol::Opened, Vec<Event>) {
+        let opened = self.client.open(o).await.unwrap();
+        self.seen.clear();
+        self.ready().await;
+        // A word that comes after all of it.
+        let c = Command::Points;
+        self.client.command(&opened.session, &c).await.unwrap();
+        self.until(|e| matches!(e, Event::Points { .. })).await;
+        let seen = self.seen.iter().map(|(_, h)| h.event.clone());
+        (opened, seen.filter(was_said).collect())
+    }
+
+    async fn page(&self, id: &str, before: u64) -> (Vec<Event>, u64) {
+        let p = json!({"session": id, "before": before, "size": 0});
+        let v = self.client.call("session.earlier", p).await.unwrap();
+        let page = cheaphand_protocol::Earlier::read(v);
+        assert!(page.before < before);
+        let events = page.events.into_iter().map(|h| h.event);
+        (events.filter(was_said).collect(), page.before)
+    }
+
+    /// All that comes before.
+    async fn rest(&self, id: &str, mut before: u64) -> Vec<Event> {
+        let mut all = Vec::new();
+        while before > 0 {
+            let (mut page, next) = self.page(id, before).await;
+            page.append(&mut all);
+            (all, before) = (page, next);
+        }
+        all
+    }
+}
+
+fn was_said(e: &Event) -> bool {
+    matches!(
+        e,
+        Event::User { .. }
+            | Event::Answer { .. }
+            | Event::ToolStart { .. }
+            | Event::ToolEnd { .. }
+            | Event::Earlier { .. }
+    )
+}
+
+/// The end of a long session is there before the runtime is, and the rest is asked for page by page.
+/// A client that knows nothing of that gets everything, as ever.
+#[tokio::test]
+async fn a_long_session_comes_from_its_end() {
+    let Some(r) = Rig::new(Script::new([says("Compacted."), says("Yes.")])).await else {
+        return;
+    };
+    let id = "e7ed0988-3ade-4331-9ef7-1fd34f9749e7";
+    long_session(&r, id, 400);
+    let last = OpenSession {
+        last: Some(0),
+        ..r.again(id)
+    };
+    let mut f = r.front().await;
+    let opened = f.client.open(&last).await.unwrap();
+    assert!(opened.glance && !opened.joined && opened.before > 0);
+    // This was asked before anybody knew how many there are.
+    let (more, before) = f.page(id, opened.before).await;
+    f.ready().await;
+    let end: Vec<_> = f.seen.iter().map(|(_, h)| h.event.clone()).collect();
+    let end: Vec<_> = end.into_iter().filter(was_said).collect();
+    assert!(!end.iter().any(|e| matches!(e, Event::Earlier { .. })));
+    assert!(end.len() < 200 && more.len() < 200, "{}", end.len());
+    let last_one = Event::Answer {
+        text: "answer 399".into(),
+    };
+    assert_eq!(end.last(), Some(&last_one));
+    let got = [f.rest(id, before).await, more, end].concat();
+
+    // One that is there already.
+    let mut g = r.front().await;
+    let (opened, all) = g.opened(&r.again(id)).await;
+    assert!(!opened.glance && opened.before == 0);
+    assert_eq!(all.len(), 1600);
+    assert_eq!(got, all);
+    let mut h = r.front().await;
+    let (opened, end) = h.opened(&last).await;
+    assert!(!opened.glance && opened.joined && end.len() < 200);
+    assert_eq!([h.rest(id, opened.before).await, end].concat(), all);
+    // As much as somebody had.
+    let many = OpenSession {
+        last: Some(1000),
+        ..last.clone()
+    };
+    let mut h = r.front().await;
+    assert!(h.opened(&many).await.1.len() >= 1000);
+
+    // What is said now reaches all of them, and moves nothing, though it is compacted before that.
+    f.say(id, "And now?").await;
+    for w in [&mut f, &mut g, &mut h] {
+        w.until(|e| matches!(e, Event::Answer { text } if text == "Yes."))
+            .await;
+    }
+    let again = h.rest(id, opened.before).await;
+    assert_eq!(again[..], all[..again.len()]);
+    r.end(&f).await;
+}
+
+/// Nothing can be read, so that the runtime says it once it is there.
+#[tokio::test]
+async fn what_cant_be_seen_at_a_glance_comes_from_the_runtime() {
+    let Some(r) = Rig::new(Script::new([])).await else {
+        return;
+    };
+    let id = "e7ed0988-3ade-4331-9ef7-1fd34f9749e7";
+    long_session(&r, id, 60);
+    // As the runtime wrote it, but not in the way that is read here.
+    let path = format!("copilot/session-state/{id}/events.jsonl");
+    let odd = r.w.read(&path).replace("{\"data\"", "{ \"data\"");
+    let odd = odd.replace(
+        "{\"type\":\"user.message\",",
+        "{\"type\" : \"user.message\",",
+    );
+    r.w.write(&path, &odd);
+    let last = OpenSession {
+        last: Some(0),
+        ..r.again(id)
+    };
+    let mut f = r.front().await;
+    let (opened, seen) = f.opened(&last).await;
+    let mut g = r.front().await;
+    let (_, all) = g.opened(&r.again(id)).await;
+    let at = seen.iter().position(|e| matches!(e, Event::Earlier { .. }));
+    let (end, before) = match at {
+        Some(at) => {
+            let Event::Earlier { before } = seen[at] else {
+                unreachable!()
+            };
+            (seen[at + 1..].to_vec(), before)
+        }
+        None => (seen, opened.before),
+    };
+    assert_eq!([f.rest(id, before).await, end].concat(), all);
+    r.end(&f).await;
+}

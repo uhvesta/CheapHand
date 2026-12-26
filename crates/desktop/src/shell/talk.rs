@@ -26,6 +26,10 @@ use crate::marks::{Row, Scroll};
 
 /// How wide the text gets, with the room beside it.
 pub(super) const WIDE: f32 = 780.;
+/// So many rows above the first in view, what was said before a summary comes in its place.
+const NEAR: usize = 24;
+/// With fewer rows above the first in view, more of what was said before is asked for.
+const FAR: usize = 80;
 /// How many entries keep their laid out text when they are out of view.
 const KEPT: usize = 160;
 /// How long the answer to a command is waited for, in milliseconds.
@@ -96,6 +100,8 @@ pub(super) struct Pane {
     /// What has the keys when they are at a block, by the key of its entry, and when it was last
     /// drawn.
     pub blocks: HashMap<u64, (u64, FocusHandle)>,
+    /// It goes to the begin of the session, as that comes.
+    pub begins: bool,
     /// Something was opened or folded at the end, which the list was at until then.
     held: bool,
     /// Where what is open goes from and to.
@@ -117,6 +123,7 @@ impl Default for Pane {
             sought: None,
             news: None,
             blocks: HashMap::new(),
+            begins: false,
             held: false,
             spans: super::heads::Spans::default(),
             given: None,
@@ -188,12 +195,9 @@ impl Pane {
             .iter()
             .rev()
             .zip(now[same..].iter().rev());
-        let after = if same == 0 {
-            0
-        } else {
-            ends.take_while(|(a, b)| (Item { at: b.at, ..**a }) == **b)
-                .count()
-        };
+        let after = ends
+            .take_while(|(a, b)| (Item { at: b.at, ..**a }) == **b)
+            .count();
         if same < had || same < count {
             let stays = self.first_kept(same..had - after);
             self.list.splice(same..had - after, count - after - same);
@@ -203,7 +207,7 @@ impl Pane {
                     offset_in_item: px,
                 });
             }
-            if same == 0 {
+            if same == 0 && after == 0 {
                 self.texts.clear();
                 self.parts.clear();
                 self.list.set_follow_mode(FollowMode::Tail);
@@ -229,17 +233,35 @@ impl Pane {
         Some(self.list.viewport_bounds().top() - row.bottom())
     }
 
-    /// The line in view that stands for what was said before.
-    pub fn aside_in_view(&self) -> Option<u64> {
+    /// The line that stands for what was said before, if it is in view or a little above.
+    pub fn aside_near(&self) -> Option<u64> {
         let view = self.list.viewport_bounds();
+        let first = self.first_in_view();
         let seen = |i: usize| {
             let row = self.list.bounds_for_item(i);
             row.is_some_and(|r| r.bottom() > view.top() && r.top() < view.bottom())
         };
         let all = self.items.iter().enumerate();
         all.filter(|(_, i)| i.aside)
-            .find(|(i, _)| seen(*i))
+            .find(|(i, _)| *i < first && *i + NEAR >= first || seen(*i))
             .map(|(_, i)| i.key)
+    }
+
+    fn first_in_view(&self) -> usize {
+        self.list.logical_scroll_top().item_ix.min(self.items.len())
+    }
+
+    /// Whether the user may soon come to the first row, or wants to.
+    pub fn is_near_begin(&self) -> bool {
+        self.begins || self.first_in_view() < FAR
+    }
+
+    /// Stays at the first row while what was said before that comes, until `whole`.
+    pub fn mind_begin(&mut self, whole: bool) {
+        if self.begins {
+            self.list.scroll_to(ListOffset::default());
+            self.begins = !whole;
+        }
     }
 
     /// The rows of the list, for what is marked in them.
@@ -525,8 +547,11 @@ impl Shell {
         let beside = self.at_beside;
         cx.listener(move |this, e: &ScrollEvent, window, cx| {
             let up = e.delta.pixel_delta(px(20.)).y > px(0.);
+            if !up && let Some(p) = this.panes.get_mut(&pane) {
+                p.begins = false;
+            }
             let pane = this.panes.get(&pane).filter(|_| up);
-            if let Some(key) = pane.and_then(Pane::aside_in_view) {
+            if let Some(key) = pane.and_then(Pane::aside_near) {
                 let it = Do::Fold(key);
                 let a = if beside {
                     Action::DoBeside(it)
@@ -773,7 +798,7 @@ impl Shell {
 
     /// PageUp and PageDown scroll the conversation that the keys are in, as in the terminal, and with
     /// Ctrl Home goes to its first line and End to its last.
-    pub(super) fn on_page(&self, to: Far, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn on_page(&mut self, to: Far, window: &mut Window, cx: &mut Context<Self>) {
         let (at, block) = (self.at(window, cx), self.block(window));
         let pane = self.store.with_state(|d| {
             let t = d.in_view();
@@ -790,42 +815,78 @@ impl Shell {
             let own = block.map(|b| b.0).or(beside.map(|b| b.id));
             own.or(here.then_some(d.front))
         });
-        let Some(list) = pane.and_then(|id| Some(self.panes.get(&id)?.list.clone())) else {
+        let Some((id, list)) = pane.and_then(|id| Some((id, self.panes.get(&id)?.list.clone())))
+        else {
             return cx.propagate();
         };
+        if !matches!(to, Far::Up) {
+            self.panes.values_mut().for_each(|p| p.begins = false);
+        }
+        if matches!(to, Far::Begin | Far::End) {
+            self.paging = None;
+        }
         match to {
-            Far::Begin => list.scroll_to(ListOffset::default()),
+            Far::Begin => {
+                list.scroll_to(ListOffset::default());
+                let front = self.store.with_state(|d| d.front);
+                if let Some(p) = self.panes.get_mut(&front).filter(|_| pane == Some(front)) {
+                    p.begins = true;
+                    self.act(Do::Begin, window, cx);
+                }
+            }
             Far::End => list.set_follow_mode(FollowMode::Tail),
             Far::Up | Far::Down => {
-                let far = list.viewport_bounds().size.height * 0.85;
-                Self::go_on(list, far, matches!(to, Far::Up), window, cx);
+                let page = list.viewport_bounds().size.height * 0.85;
+                let far = if matches!(to, Far::Up) { -page } else { page };
+                // A key that is held comes faster than it can be drawn on some machines.
+                let most = page * 3.;
+                match &mut self.paging {
+                    Some((of, _, left)) if *of == id => {
+                        *left = (*left + far).clamp(-most, most);
+                    }
+                    // What was under way in another one takes the rest of this one along.
+                    Some(other) => *other = (id, list, far),
+                    None => {
+                        self.paging = Some((id, list, far));
+                        self.go_on(window, cx);
+                    }
+                }
             }
         }
         cx.notify();
     }
 
-    /// Scrolls so far, in a few drawings: how high the rows are is only known a little beyond what
-    /// shows.
-    fn go_on(list: ListState, far: Pixels, up: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let step = far.min(px(AHEAD - 50.));
+    /// Scrolls a part of what is left. How high the rows are is only known a little beyond what
+    /// shows, and what lies beyond that would be passed as if there were nothing. So what is left
+    /// waits for the next drawing.
+    fn go_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((_, list, left)) = &mut self.paging else {
+            return;
+        };
+        if *left == px(0.) {
+            self.paging = None;
+            return;
+        }
+        let most = px(AHEAD - 50.);
+        let step = (*left).clamp(-most, most);
+        *left -= step;
         // One that follows its end counts from there, and not from the top of what shows.
         let ends = list.logical_scroll_top().item_ix >= list.item_count();
-        if up {
+        if step < px(0.) {
             let from = if ends {
                 list.viewport_bounds().size.height
             } else {
                 px(0.)
             };
-            list.scroll_by(-from - step);
+            list.scroll_by(step - from);
         } else if !ends {
             list.scroll_by(step);
         }
         cx.notify();
-        if far > step {
-            cx.on_next_frame(window, move |_, window, cx| {
-                Self::go_on(list, far - step, up, window, cx);
-            });
-        }
+        // The next frame begins with this, and is drawn after it.
+        cx.on_next_frame(window, |_, window, cx| {
+            cx.on_next_frame(window, |this, window, cx| this.go_on(window, cx));
+        });
     }
 
     /// Goes to the end of the conversation, and stays there.

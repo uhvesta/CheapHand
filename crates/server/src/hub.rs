@@ -13,9 +13,9 @@ use cheaphand_core::{
 };
 use cheaphand_protocol::link::{BEGIN, Begin, END, Got, MADE, Made, PING, link_line};
 use cheaphand_protocol::{
-    About, AboutChange, Archived, BadCommand, Command, Event, Frame, Happened, OpenSession, Opened,
-    OwnPrompt, PROTOCOL, PullOf, RpcError, ServerInfo, Standing, VERSION, event_line, fault_line,
-    pull_of, read_frame, reply_line, reply_text,
+    About, AboutChange, Archived, BadCommand, Command, Earlier, Event, Frame, Happened,
+    OpenSession, Opened, OwnPrompt, PROTOCOL, PullOf, RpcError, ServerInfo, Standing, VERSION,
+    event_line, fault_line, pull_of, read_frame, reply_line, reply_text,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -33,6 +33,7 @@ use crate::live::Live;
 use crate::names::Names;
 use crate::notes::Notes;
 use crate::notes::rb::{FromRb, InRb};
+use crate::pages::Wants;
 use crate::peer::{Peer, Sender};
 use crate::pulls::{self, Pull, Pulls};
 use crate::questions::Question;
@@ -398,6 +399,14 @@ impl Hub {
                 self.tell_all(Event::Settings);
                 self.look_at_servers();
             }
+            Note::Happened {
+                session,
+                h:
+                    Happened {
+                        event: Event::Past { events },
+                        ..
+                    },
+            } => self.past_came(&session, events),
             Note::Happened { session, h } => {
                 let (session, h) = self.sort_out(session, h);
                 let shows = h.agent.is_none()
@@ -479,6 +488,10 @@ impl Hub {
             Note::Ended { session } => {
                 self.all_let_go(&session);
                 if let Some(l) = self.live.remove(&session) {
+                    for (peer, id, ..) in &l.asks {
+                        let why = "The session ended before all of it was read.";
+                        self.reply(*peer, id, Err(RpcError::bad(why)));
+                    }
                     let same = |o: &Live| o.cwd == l.cwd;
                     if !self.live.values().any(same) {
                         drop_empty_space(&self.s.home, Path::new(&l.cwd));
@@ -1226,6 +1239,10 @@ impl Hub {
                     p.watching.retain(|w| *w != session);
                     p.pairing.retain(|w| *w != session);
                 }
+                if let Some(l) = self.live.get_mut(&session) {
+                    l.wait.retain(|p| *p != peer);
+                    l.asks.retain(|a| a.0 != peer);
+                }
                 self.looks(peer, &session, false);
             }
             "pair" => {
@@ -1235,6 +1252,11 @@ impl Hub {
                         q.pairing.push(session);
                     }
                 }
+            }
+            "earlier" => {
+                let number = |k: &str| p[k].as_u64().map_or(0, |n| n as usize);
+                self.earlier(peer, id, &session, number("before"), number("size"));
+                return Ok(());
             }
             "export" => {
                 let path = p["path"].as_str().unwrap_or_default().to_owned();
@@ -1298,17 +1320,119 @@ impl Hub {
         }
     }
 
-    /// What is said of a session that was opened, or joined where `past` of it follows.
-    fn opened(&self, session: &str, past: Option<usize>) -> Value {
-        let o = Opened {
+    /// Has the client see a session that is open already, and tells it what happened there.
+    fn join(&mut self, peer: u64, id: &Value, session: &str, last: Option<u64>, joined: bool) {
+        let mut said = self.said_of(session, joined);
+        let Some(l) = self.live.get_mut(session) else {
+            return;
+        };
+        let all: Vec<_> = match last {
+            None => l.replay().collect(),
+            Some(least) => {
+                let (all, before) = l.last(wants(least, said.turns));
+                said.glance = l.has_glance();
+                if said.glance && !l.wait.contains(&peer) {
+                    l.wait.push(peer);
+                }
+                if !(said.glance && all.is_empty()) {
+                    said.before = before as u64;
+                }
+                all.into_iter().chain(l.states().cloned()).collect()
+            }
+        };
+        said.past = all.len() as u64;
+        // That is no part of what was said before, and stays where a glance turns out to be wrong.
+        let since = if said.glance { l.since() } else { &[] };
+        let since: Vec<_> = since.iter().map(|h| event_line(session, h)).collect();
+        self.reply(peer, id, Ok(json!(said)));
+        for h in all {
+            self.send(peer, event_line(session, &h));
+        }
+        since.into_iter().for_each(|l| self.send(peer, l));
+        self.send_notes(peer, session);
+        self.watch(peer, session.to_owned());
+    }
+
+    /// Sends the page of about `size` bytes before the `end`th thing that was said, once that is known.
+    fn earlier(&mut self, peer: u64, id: &Value, session: &str, end: usize, size: usize) {
+        let Some(l) = self.live.get_mut(session) else {
+            return;
+        };
+        let wants = Wants {
+            size,
+            ..Wants::default()
+        };
+        match l.earlier(end, wants) {
+            Some((page, before)) => {
+                let line = reply_text(id, &Earlier::text(&page, before as u64));
+                self.send(peer, line);
+            }
+            None => l.asks.push((peer, id.clone(), end, size)),
+        }
+    }
+
+    /// Now it is known what was said in a session before it was opened.
+    fn past_came(&mut self, session: &str, events: Vec<Event>) {
+        let turns = load_about(&self.s.home, session).turns;
+        let Some(l) = self.live.get_mut(session) else {
+            return;
+        };
+        let wait = std::mem::take(&mut l.wait);
+        let watches = |p: &Peer| p.watching.iter().any(|w| w == session);
+        let all = self
+            .peers
+            .iter()
+            .filter(|(id, p)| watches(p) && !wait.contains(*id));
+        let all: Vec<_> = all.map(|p| *p.0).collect();
+        if !all.is_empty() {
+            // They know nothing of pages.
+            for e in &events {
+                let line: Arc<str> = event_line(session, &e.clone().into()).into();
+                all.iter().for_each(|p| self.send(*p, line.to_string()));
+            }
+        }
+        let past: Vec<_> = events.iter().map(|e| Happened::from(e.clone())).collect();
+        let Some(l) = self.live.get_mut(session) else {
+            return;
+        };
+        let (rest, before) = l.past_came(events, wants(0, turns));
+        let asks = std::mem::take(&mut l.asks);
+        for peer in wait {
+            if let Some(before) = before {
+                let before = before as u64;
+                let e = Event::Earlier { before }.into();
+                self.send(peer, event_line(session, &e));
+            }
+            for h in &rest {
+                self.send(peer, event_line(session, h));
+            }
+        }
+        for (peer, id, end, size) in asks {
+            self.earlier(peer, &id, session, end, size);
+        }
+        let is = |h: &&Happened| matches!(h.event, Event::ToolEnd { .. });
+        let end = past.iter().rfind(is);
+        for h in &past {
+            self.mind_notes(session, h);
+            self.mind_questions(session, h);
+            self.mind_reviews(session, h);
+        }
+        if let Some(end) = end {
+            self.write_down(session);
+            self.mind_away(session, end);
+        }
+    }
+
+    /// What the server says of a session that is opened, but for what was said in it.
+    fn said_of(&self, session: &str, joined: bool) -> Opened {
+        Opened {
             session: session.to_owned(),
-            joined: past.is_some(),
-            past: past.unwrap_or(0) as u64,
+            joined,
             turns: load_about(&self.s.home, session).turns,
             intent: self.intents.all().of(session).is_some(),
             works: self.live.get(session).map_or(0, Live::works),
-        };
-        serde_json::to_value(o).unwrap_or_default()
+            ..Opened::default()
+        }
     }
 
     /// Opens a session, or joins the client to one that is open already.
@@ -1326,11 +1450,7 @@ impl Hub {
                 // It is on its way out, and still writes its files.
                 return self.later.push((peer, id, o));
             }
-            let lines: Vec<_> = l.replay().map(|h| event_line(&o.resume, &h)).collect();
-            self.reply(peer, &id, Ok(self.opened(&o.resume, Some(lines.len()))));
-            lines.into_iter().for_each(|l| self.send(peer, l));
-            self.send_notes(peer, &o.resume);
-            return self.watch(peer, o.resume);
+            return self.join(peer, &id, &o.resume, o.last, true);
         }
         if !o.pull.is_empty() && o.resume.is_empty() {
             return self.open_pull(peer, id, o);
@@ -1401,9 +1521,13 @@ impl Hub {
                     }
                     let _ = save_about(&self.s.home, &session, &about);
                 }
-                self.reply(peer, &id, Ok(self.opened(&session, None)));
-                self.send_notes(peer, &session);
-                self.watch(peer, session);
+                if o.last.is_some() {
+                    self.join(peer, &id, &session, o.last, false);
+                } else {
+                    self.reply(peer, &id, Ok(json!(self.said_of(&session, false))));
+                    self.send_notes(peer, &session);
+                    self.watch(peer, session);
+                }
                 self.announce();
             }
             Err(e) => {
@@ -1422,6 +1546,9 @@ impl Hub {
             return Err(e);
         }
         s.intent = self.has_intent(&s.resume);
+        if !s.resume.is_empty() {
+            s.glance = wants(0, load_about(&self.s.home, &s.resume).turns).messages;
+        }
         let reports = s.intent;
         (s.runtimes, s.rests) = (self.runtimes.clone(), Some(self.rests));
         let (cwd, env) = (s.cwd.display().to_string(), s.env.clone());
@@ -1438,12 +1565,16 @@ impl Hub {
             mut wants,
             words,
             bounds,
+            glance,
         } = agent;
         let mut l = Live::new(cwd, commands, words, env);
         l.beside = beside;
         l.made = made;
         l.reports = reports;
         l.bounds = bounds;
+        if let Some(end) = glance {
+            l.is_opening(end);
+        }
         self.live.insert(session.clone(), l);
         self.hold_beside(&session);
         self.hold_handed(Some(&session));
@@ -1584,6 +1715,16 @@ impl Hub {
             prompt: OwnPrompt::default(),
             ..Start::default()
         })
+    }
+}
+
+/// How much of what was said a client gets that has `turns` of it to read.
+fn wants(things: u64, turns: u64) -> Wants {
+    let messages = if turns > 0 { turns + 2 } else { 0 };
+    Wants {
+        things: usize::try_from(things).unwrap_or(usize::MAX),
+        messages: usize::try_from(messages).unwrap_or(usize::MAX),
+        ..Wants::default()
     }
 }
 
