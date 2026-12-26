@@ -107,7 +107,8 @@ impl Planner {
 
     fn line(&self, n: usize, width: usize) -> Line {
         let r = &self.rows[n];
-        let on = self.chosen_row() == Some(n);
+        // While a new one is typed, the line that it is typed in is the chosen one.
+        let on = self.chosen_row() == Some(n) && self.new_place().is_none();
         let open = if r.through > 0 {
             Some(self.is_unfolded(n))
         } else {
@@ -218,7 +219,8 @@ impl Planner {
         for n in self.from..len.min(self.from + room) {
             let r = match new {
                 Some((at, deep)) if at == n => {
-                    let mut l = Line::of(" ".repeat(indent(deep, width) + 4), TEXT);
+                    let mut l = Line::of("› ", ACCENT.bold());
+                    l.add(" ".repeat(indent(deep, width) + 2), TEXT);
                     l.add("· ", ACCENT);
                     if let Some((l, col)) = self.typed_in(l, "What is it for?", width) {
                         caret = Some((p.len(), col));
@@ -310,6 +312,7 @@ impl Planner {
             caret = Some(at);
             below.take(p, 0);
         } else if self.view != View::Inbox
+            && self.entry.is_none()
             && let Some(p) = self.asks(width)
         {
             below.take(p, 0);

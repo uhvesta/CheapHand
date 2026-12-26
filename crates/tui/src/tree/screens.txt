@@ -101,8 +101,8 @@
       ▾ ◐ Coupon codes  step 3 of 4: Take one off at checkout
           ● Read the bank's API  working
         ▸ ✓ 2 hand-offs done
-›       ? Refunds  How long can someone send things back?
-        · Gift cards
+        ? Refunds  How long can someone send things back?
+›       · Gift cards
         ○ Receipts by e-mail  next
         · Codes for one customer only
     ▾ · Customer accounts  0 of 2 done
@@ -119,8 +119,8 @@
 
 
 
-┃ Refunds asks How long can someone send things back?
-┃ 1 14 days   2 30 days   3 Something else
+
+
 
   Enter adds it · Tab under it · Esc leaves it
 

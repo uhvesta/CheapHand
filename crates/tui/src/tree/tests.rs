@@ -504,7 +504,7 @@ fn a_new_one_is_typed_where_it_goes_and_opens_with_its_chat() {
     t.write("Gift cards");
     t.check("a new one");
     t.press(KeyCode::Tab);
-    assert!(t.has("          · Gift cards") && t.has("Shift-Tab beside it"));
+    assert!(t.has("›         · Gift cards") && t.has("Shift-Tab beside it"));
     t.press(KeyCode::BackTab);
     t.press(KeyCode::Enter);
     let n = t.last("intents.add");
