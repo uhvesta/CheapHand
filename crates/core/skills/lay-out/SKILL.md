@@ -27,3 +27,9 @@ After each step say in a line where things stand and what comes next. Then stop 
 Only when they tell you to go on by yourself, for one level or for all, go through these steps without stopping, and add "by_yourself": true to the pieces that they said it for. What only they can decide stays open even then: give it as `open`, and guess nothing.
 
 If you learn something in one that changes the goal or another one, say so and what you would change there. Change it once they agree. That holds for all that they had to do with: give it again with "agreed": true then. What isn't named in a call stays as it is, and you take nothing out; name what isn't needed any more, and leave it to them.
+
+## Instructions for one agent alone
+
+A piece may bring its own: `"prompt": "..."` beside its title. Its agent has them behind cheaphand's prompt, and those under it don't. With `"prompt_alone": true` they stand in place of cheaphand's prompt. Give some only where the intent doesn't say it: how that agent is to work, not what is to be done. An empty prompt takes them out. The user sees them and may change them. From then on they are the user's. They allow nothing that would be asked about otherwise.
+
+For an agent that you hand a task to at once, begin the task with them: `<prompt>...</prompt>`, or `<prompt alone>...</prompt>`.

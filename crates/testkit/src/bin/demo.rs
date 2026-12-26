@@ -56,7 +56,7 @@ EOF"#;
 /// The first level under it.
 const LEVEL: &str = r#"cheaphand intents lay - <<'EOF'
 [
-  {"title": "Take a code at checkout", "open": "A field for it. Can a code be used more than once?"},
+  {"title": "Take a code at checkout", "open": "A field for it. Can a code be used more than once?", "prompt": "Work out every price by hand before you change how it is added up, and show me the sum.\nLeave `coupon.rs` alone."},
   {"title": "Say when a code ran out", "open": "It holds for a year. What does the customer read after that?"},
   {"title": "Send codes by e-mail", "open": "The shop sends no mail yet. What sends it, and when?"}
 ]

@@ -29,6 +29,8 @@ pub(super) enum Of {
         ready: bool,
     },
     NotYet(String),
+    /// The instructions that a session has of its own.
+    Prompt(String),
     Answer {
         session: String,
         question: String,
@@ -78,6 +80,7 @@ impl Entry {
             Of::Text { ready: true, .. } => "Say what done means first",
             Of::Text { .. } => "Intent",
             Of::NotYet(_) => "What is missing?",
+            Of::Prompt(_) => "Its instructions. Without a text they are gone",
             Of::Answer { .. } => "Your answer",
         }
     }
@@ -216,6 +219,7 @@ impl Planner {
                     self.change(&id, IntentChange::Ready { under: false });
                 }
             }
+            Of::Prompt(id) => self.keep_prompt(&id, text),
             Of::Find => {
                 let at = self.tree.at.clone();
                 if self.chosen_row().is_some() {

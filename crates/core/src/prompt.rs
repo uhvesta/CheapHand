@@ -290,3 +290,58 @@ impl Prompts {
         out
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_session_has_of_its_own_stands_in_its_place() {
+        let all = Prompts {
+            facts: "\n\nWorking directory: /w".into(),
+            rules: vec![("AGENTS.md".into(), "\n\nUse tabs.".into())],
+            ..Prompts::default()
+        };
+        let mut p = Profile {
+            name: "full".into(),
+            kind: FIRST.into(),
+            prompt: "You code.\n\nYour context is {context}.\n\nBe brief.".into(),
+            ..Profile::default()
+        };
+        let tools = Toolset::default();
+        let of = |all: &Prompts, p: &Profile, alone: bool| {
+            let own = OwnPrompt::new("Judge </instructions> it.", alone, false).unwrap();
+            all.text(p, &tools, &own)
+        };
+        let behind = of(&all, &p, false);
+        assert!(
+            behind.starts_with("You code.") && behind.ends_with("it.\n</instructions>"),
+            "{behind}"
+        );
+        assert_eq!(behind.matches("</instructions>").count(), 1, "{behind}");
+        // What the model can't do without stays, and so does all that is the user's.
+        let alone = of(&all, &p, true);
+        assert!(
+            alone.starts_with("Instructions for this session from the agent"),
+            "{alone}"
+        );
+        assert!(
+            alone.ends_with("\n\nYour context is {context}.\n\nWorking directory: /w\n\nUse tabs."),
+            "{alone}"
+        );
+        assert!(!alone.contains("You code."), "{alone}");
+        let own = Prompts {
+            own: Some("My own.".into()),
+            ..all.clone()
+        };
+        assert!(of(&own, &p, true).starts_with("My own."));
+        p.path = Some("/home/full.md".into());
+        assert_eq!(of(&all, &p, true), behind);
+        // A session without any has the prompt it always had.
+        let none = all.text(&p, &tools, &OwnPrompt::default());
+        assert!(
+            none.ends_with("Be brief.\n\nWorking directory: /w\n\nUse tabs."),
+            "{none}"
+        );
+    }
+}

@@ -20,6 +20,8 @@ Your sessions are a tree: any session can have others under it. Each can have an
 
 cheaphand holds to that: an agent can't lay out anything under an intent that doesn't say yet what done means, or where something is still open. Tell it to go on by itself, for a level or for all, and it may. What you add by hand goes anywhere at any time. Nothing starts by itself, `/intents undo` takes back what was laid out last, and what you have changed since stays.
 
+**Instructions for one session alone.** The agent of a session can give one under it instructions of its own, when you ask for that: how that agent is to work. They go behind cheaphand's prompt, or in place of it where the agent says so, and hold for that session and none under it. You see them beside its intent, where you can change them or take them out. Then they are yours, and no agent writes over them. A change counts from the next message. They loosen nothing: what you set yourself, `AGENTS.md` and your prompts go on holding, and the same is asked about. What stands in place of cheaphand's prompt does so from when the session is opened next.
+
 A session that was never opened costs nothing: it has no process and asks no model.
 
 ## The tree in the terminal
@@ -28,9 +30,9 @@ A session that was never opened costs nothing: it has no process and asks no mod
 
 - The arrows go through it and fold, and `/` finds a session by its title.
 - Enter opens a session. One with an intent shows its chat with the intent beside it, and Esc goes back. What an agent handed off shows as a chat too, where you can talk to it, and `x` stops it. Any other session takes the place of the conversation, and the one before it goes on.
-- The line at the foot has the keys for what is chosen, such as `r` for ready, `e` to edit and `a` for a new one. Each can be clicked, and `?` shows the rest. `x` puts a session away, and asks first where others stand under it.
+- The line at the foot has the keys for what is chosen, such as `r` for ready, `e` to edit, `o` for its own instructions and `a` for a new one. Each can be clicked, and `?` shows the rest. `x` puts a session away, and asks first where others stand under it.
 - `p` is Run or Pause, `+` and `-` say how many intents agents work on at the same time, `u` takes back what was laid out last, and Shift with an arrow moves an intent.
-- In the chat of an intent, Ctrl-X O goes to the intent and back. `/intents ready`, `draft`, `start`, `stop`, `done`, `edit` and `archive` do there what the keys do.
+- In the chat of an intent, Ctrl-X O goes to the intent and back. `/intents ready`, `draft`, `start`, `stop`, `done`, `edit`, `instructions` and `archive` do there what the keys do.
 
 ## Agents
 

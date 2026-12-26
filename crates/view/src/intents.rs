@@ -90,6 +90,12 @@ pub enum IntentAsk {
         session: String,
         review: u64,
     },
+    /// Instructions for the agent of a session alone, or none any more without a text.
+    Prompt {
+        session: String,
+        text: String,
+        alone: bool,
+    },
     /// The user has seen what a session came to.
     Seen {
         session: String,
@@ -135,6 +141,14 @@ impl IntentAsk {
             Self::Dealt { session, review } => (
                 "about.change",
                 json!({"session": session, "change": {"do": "dealt", "id": review}}),
+            ),
+            Self::Prompt {
+                session,
+                text,
+                alone,
+            } => (
+                "about.change",
+                json!({"session": session, "change": {"do": "prompt", "text": text, "alone": alone}}),
             ),
             Self::Seen { session } => (
                 "about.change",

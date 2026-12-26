@@ -390,6 +390,36 @@ fn the_words_of_an_intent_are_changed_where_they_stand() {
 }
 
 #[test]
+fn what_holds_for_one_session_alone_is_changed_beside_its_intent() {
+    let mut s = with_shop("light");
+    let mut all = others();
+    if !all.iter().any(|s| s.id == "abroad") {
+        all.push(cheaphand_protocol::SessionEntry {
+            id: "abroad".into(),
+            title: "Ship abroad".into(),
+            ..Default::default()
+        });
+    }
+    let own = all.iter_mut().find(|s| s.id == "abroad").unwrap();
+    own.about.parent = "shop".into();
+    own.about.prompt.text = "Ask the carrier before you write down a price.".into();
+    s.set_intents(shop(), all);
+    open(&mut s, "Ship abroad");
+    s.on_all("abroad", [scene::ready()]);
+    s.check("intents-prompt");
+    s.click(1192., 374.);
+    s.write(" Twice.");
+    s.press("escape");
+    let v = last(&s, "about.change");
+    let text = "Ask the carrier before you write down a price. Twice.";
+    assert_eq!(
+        v,
+        json!({"session": "abroad", "change": {"do": "prompt", "text": text, "alone": false}})
+    );
+    assert_eq!(s.keys_at(), "Message");
+}
+
+#[test]
 fn one_that_is_worked_on_shows_its_steps() {
     let mut s = with_shop("light");
     open(&mut s, "Take payments");

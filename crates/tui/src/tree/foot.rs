@@ -52,6 +52,9 @@ impl Planner {
                     out.push(key(KeyCode::Tab, "Tab", "chat"));
                     self.intent_keys(i, &mut out);
                     out.push(key(c('a'), "a", "new one under it"));
+                    if self.own_prompt(&self.of).is_some() {
+                        out.push(key(c('o'), "o", "its instructions"));
+                    }
                     out.push(seldom(c('x'), "x", "archive"));
                 }
                 out
@@ -80,6 +83,9 @@ impl Planner {
                 self.intent_keys(i, &mut out);
             } else if self.helps() {
                 out.push(key(c('x'), "x", "stops it"));
+            }
+            if self.own_prompt(&i.id).is_some() {
+                out.push(key(c('o'), "o", "its instructions"));
             }
         }
         out.push(key(c('a'), "a", "new"));

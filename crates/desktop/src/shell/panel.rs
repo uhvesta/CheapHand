@@ -1,12 +1,15 @@
-//! What its owner keeps about the session in view. The model is given none of it.
+//! What its owner keeps about the session in view. The model is given none of it but the instructions
+//! that the session has of its own.
 
 use std::path::Path;
 
-use cheaphand_protocol::{AboutChange, Attachment, AttachmentKind, Stands, Thread};
+use cheaphand_protocol::{AboutChange, Attachment, AttachmentKind, OwnPrompt, Stands, Thread};
 use cheaphand_text::plural;
+use gpui::base::Textarea;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, ClickEvent, Context, ExternalPaths, FontWeight, Hsla, SharedString, Window, div, px,
+    AnyElement, ClickEvent, Context, ExternalPaths, Focusable as _, FontWeight, Hsla, SharedString,
+    Window, div, px,
 };
 
 use super::reach::Reach as _;
@@ -153,6 +156,100 @@ impl Shell {
             .into_any_element()
     }
 
+    /// The instructions that the session has of its own, where there are any or some are written.
+    fn own_prompt(
+        &self,
+        d: &Desk,
+        session: &str,
+        p: &OwnPrompt,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let l = self.look;
+        let writes = self.plan.instructs == session && !session.is_empty();
+        if p.text.is_empty() && !writes {
+            return None;
+        }
+        let edit: Click = if writes {
+            Box::new(cx.listener(|this, _: &ClickEvent, window, cx| this.keep_prompt(window, cx)))
+        } else {
+            let (id, text) = (session.to_owned(), p.text.clone());
+            Box::new(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.edit_prompt(&id, &text, window, cx);
+            }))
+        };
+        let none = Action::Change {
+            session: session.to_owned(),
+            change: AboutChange::Prompt {
+                text: String::new(),
+                alone: false,
+            },
+        };
+        let take: Click = Box::new(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            this.plan.instructs.clear();
+            this.send(none.clone(), window, cx);
+        }));
+        let says = if writes {
+            div()
+                .my(px(4.))
+                .px(px(10.))
+                .py(px(8.))
+                .rounded(px(8.))
+                .border_1()
+                .border_color(l.accent)
+                .child(Textarea::new(&self.plan.prompt))
+        } else {
+            div().w_full().child(p.text.replace('`', ""))
+        };
+        let whose = match p.theirs {
+            true => "Yours, for this session alone.",
+            false => "From the agent above, for this session alone.",
+        };
+        let place = match p.alone {
+            true => " They stand in place of cheaphand's own prompt.",
+            false => "",
+        };
+        let foot = div()
+            .text_size(px(12.))
+            .line_height(px(18.))
+            .text_color(l.faint)
+            .child(format!(
+                "{whose}{place} A change counts from the next message."
+            ));
+        let more = vec![
+            (if writes { "Done" } else { "Edit" }, edit),
+            ("Remove", take),
+        ];
+        let inner = vec![says.into_any_element(), foot.into_any_element()];
+        Some(self.part(d, "panel:prompt", "Instructions", more, inner, cx))
+    }
+
+    fn edit_prompt(&mut self, id: &str, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        id.clone_into(&mut self.plan.instructs);
+        let text = text.to_owned();
+        self.plan.prompt.update(cx, |b, cx| {
+            let end = text.len();
+            b.set_value(text, window, cx);
+            b.set_selected_range(end..end, cx);
+        });
+        let to = self.plan.prompt.read(cx).focus_handle(cx);
+        to.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Those that were written hold from now on.
+    pub(super) fn keep_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let session = std::mem::take(&mut self.plan.instructs);
+        if session.is_empty() {
+            return;
+        }
+        let text = self.plan.prompt.read(cx).value().to_string();
+        let alone = self.store.with_state(|d| d.about(&session).prompt.alone);
+        let change = AboutChange::Prompt { text, alone };
+        self.send(Action::Change { session, change }, window, cx);
+        self.write_on(window, cx);
+        cx.notify();
+    }
+
     /// A small button that takes something away.
     fn away(&self, id: (&'static str, usize), action: Action, cx: &Context<Self>) -> AnyElement
     where
@@ -260,6 +357,8 @@ impl Shell {
             let status = vec![status.into_any_element()];
             out.push(self.part(d, "panel:status", "Status", vec![], status, cx));
         }
+
+        out.extend(self.own_prompt(d, session, &about.prompt, cx));
 
         let attachments = about.attachments.iter().enumerate();
         let mut inner: Vec<_> = attachments

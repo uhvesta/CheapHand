@@ -271,6 +271,9 @@ impl Shell {
                 self.write_on(window, cx);
                 self.send(Action::Archive, window, cx);
             }
+            Leave::Place if at == At::Intent && !self.plan.instructs.is_empty() => {
+                self.keep_prompt(window, cx);
+            }
             Leave::Place
                 if at == At::Intent && self.store.with_state(|d| !d.plan.edits.is_empty()) =>
             {

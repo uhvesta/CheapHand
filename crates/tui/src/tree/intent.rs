@@ -1,9 +1,9 @@
 //! A session with an intent: its chat, and beside it what is to be done, how far it is, what stands
 //! under it and what can be done with it.
 
-use cheaphand_protocol::{Attachment, Intent, StepState, parts_of};
+use cheaphand_protocol::{Attachment, Intent, OwnPrompt, StepState, parts_of};
 use cheaphand_view::clean;
-use cheaphand_view::intents::{is_through, title_of};
+use cheaphand_view::intents::{IntentAsk, is_through, title_of};
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui_core::buffer::Buffer;
 use ratatui_core::layout::{Position, Rect};
@@ -80,6 +80,25 @@ impl Planner {
         s.map_or(&[], |s| s.about.attachments.as_slice())
     }
 
+    /// The instructions that a session has of its own, if it has any.
+    pub(super) fn own_prompt(&self, id: &str) -> Option<&OwnPrompt> {
+        let own = self.tree.session(id).map(|s| &s.about.prompt);
+        own.filter(|p| !p.text.is_empty())
+    }
+
+    pub(super) fn keep_prompt(&mut self, id: &str, text: String) {
+        let Some(own) = self.own_prompt(id).filter(|p| p.text != text) else {
+            return;
+        };
+        let (session, alone) = (id.to_owned(), own.alone);
+        let ask = IntentAsk::Prompt {
+            session,
+            text,
+            alone,
+        };
+        self.ask(ask);
+    }
+
     /// The sessions right under it, but for what was only handed off and is done.
     fn under_it(&self, i: &Intent, width: usize) -> Page {
         let mut p = Page::default();
@@ -118,6 +137,23 @@ impl Planner {
         if !i.steps.is_empty() {
             gap(&mut p);
             named(&mut p, "Steps", width, |w| steps(i, w));
+        }
+        if let Some(own) = self.own_prompt(&i.id) {
+            gap(&mut p);
+            named(&mut p, "Instructions", width, |w| {
+                let mut p = plain(&clean(&own.text), w, TEXT);
+                let whose = match own.theirs {
+                    true => "Yours, for this session alone.",
+                    false => "From the agent above, for this session alone.",
+                };
+                let place = match own.alone {
+                    true => " They stand in place of cheaphand's own prompt.",
+                    false => "",
+                };
+                let says = format!("{whose}{place} A change counts from the next message.");
+                p.take(plain(&says, w, FAINT), 0);
+                p
+            });
         }
         let kept = self.attachments();
         if !kept.is_empty() {

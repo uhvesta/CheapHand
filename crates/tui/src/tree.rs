@@ -301,6 +301,7 @@ impl Planner {
             "start" | "stop" => 's',
             "done" => 'y',
             "edit" => 'e',
+            "instructions" => 'o',
             "archive" => 'x',
             _ => return false,
         };
@@ -1221,6 +1222,10 @@ impl Planner {
             (KeyCode::Char('e'), Some(id)) => {
                 let text = self.tree.all.get(&id).map_or("", |i| &i.text);
                 self.entry = Some(Entry::new(Of::Text { id, ready: false }, text));
+            }
+            (KeyCode::Char('o'), Some(id)) => {
+                let text = self.own_prompt(&id).map_or("", |p| &p.text);
+                self.entry = Some(Entry::new(Of::Prompt(id), text));
             }
             (KeyCode::Char('t'), Some(id)) => {
                 let title = self.tree.all.get(&id).map_or("", title_of);

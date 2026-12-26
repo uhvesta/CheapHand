@@ -20,6 +20,9 @@ use crate::look::Look;
 pub(super) struct Boxes {
     pub text: Entity<TextareaState>,
     pub reply: Entity<TextareaState>,
+    /// The instructions of a session, and which session that is while they are written.
+    pub prompt: Entity<TextareaState>,
+    pub instructs: String,
     /// The session whose intent is written, or empty.
     edits: String,
     entry: Option<Key>,
@@ -60,6 +63,8 @@ impl Boxes {
         Self {
             text: intent,
             reply: text("Your answer", window, cx),
+            prompt: text("What holds for its agent alone", window, cx),
+            instructs: String::new(),
             edits: String::new(),
             entry: None,
             begun: Vec::new(),
@@ -75,7 +80,7 @@ impl Boxes {
     }
 
     pub fn has_keys(&self, window: &Window, cx: &gpui::App) -> bool {
-        let texts = [&self.text, &self.reply].map(|b| b.read(cx).focus_handle(cx));
+        let texts = [&self.text, &self.reply, &self.prompt].map(|b| b.read(cx).focus_handle(cx));
         texts.iter().any(|f| f.is_focused(window))
     }
 }
@@ -277,6 +282,9 @@ impl Shell {
             self.plan.hint = hint;
             self.message
                 .update(cx, |m, cx| m.set_placeholder(hint, window, cx));
+        }
+        if !self.plan.instructs.is_empty() && self.plan.instructs != d.in_view().chat.session {
+            cx.defer_in(window, |this, window, cx| this.keep_prompt(window, cx));
         }
         let edits = i.filter(|i| p.edits == i.id);
         let now = edits.map_or("", |i| &i.id);

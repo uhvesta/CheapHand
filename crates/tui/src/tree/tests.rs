@@ -1307,6 +1307,40 @@ fn a_question_takes_no_number_before_it_shows() {
 }
 
 #[test]
+fn what_holds_for_one_session_alone_is_changed_beside_its_intent() {
+    let mut t = T::shop();
+    t.size = (150, 40);
+    let id = t.intent("Wish lists").id.clone();
+    let mut s = SessionEntry {
+        id: id.clone(),
+        title: "Wish lists".into(),
+        ..SessionEntry::default()
+    };
+    s.about.prompt.text = "Ask before you make a table.".into();
+    t.sessions.retain(|s| s.id != id);
+    t.sessions.push(s);
+    t.p.tree.with(&t.sessions.clone());
+    t.go_to("Wish lists");
+    t.press(KeyCode::Enter);
+    assert!(
+        t.has("Ask before you make") && t.has("From the agent above"),
+        "{:?}",
+        t.rows()
+    );
+    t.key(KeyCode::Char('x'), KeyModifiers::CONTROL);
+    t.press(KeyCode::Char('o'));
+    t.press(KeyCode::Char('o'));
+    t.write(" Twice.");
+    t.press(KeyCode::Enter);
+    let change =
+        json!({"do": "prompt", "text": "Ask before you make a table. Twice.", "alone": false});
+    assert_eq!(
+        *t.last("about.change"),
+        json!({"session": id, "change": change})
+    );
+}
+
+#[test]
 fn a_key_does_nothing_to_what_only_just_came_under_it() {
     let mut t = T::shop();
     // Held, `x` puts one away and not all that come up after it.
