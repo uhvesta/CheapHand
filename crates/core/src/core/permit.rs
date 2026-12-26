@@ -122,12 +122,14 @@ impl Core {
             }
             Some(Doer::File) => {
                 let f = self.file_call(&p.tool, r.at("args"));
-                let seen = f.and_then(|f| {
+                let looked = f.and_then(|f| {
+                    let seen = f.seen();
                     let change = f.preview().map_err(|why| format!("{}: {why}", p.tool))?;
-                    Ok((f, change))
+                    Ok((f, seen, change))
                 });
-                match seen {
-                    Ok((f, change)) => {
+                match looked {
+                    Ok((f, seen, change)) => {
+                        self.looked.push((p.call.clone(), seen));
                         let path = f.path().display().to_string();
                         let name = FileCall::short(&path, &self.ground.cwd);
                         p.detail = format!("{name}\n{change}").trim_end().to_owned();
@@ -326,6 +328,7 @@ impl Core {
 
     /// Nothing waits any more once the turn is over.
     pub(super) fn settle_all(&mut self, fx: &mut Fx) {
+        self.looked.clear();
         for p in std::mem::take(&mut self.pending)
             .into_iter()
             .filter(|p| !p.judged)

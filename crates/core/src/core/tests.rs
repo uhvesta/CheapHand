@@ -1331,6 +1331,47 @@ fn call_tool(p: &mut Play, call: &str, tool: &str, args: Value) {
     p.event("permission.requested", json!({"requestId": format!("p-{call}"), "permissionRequest": {"kind": "custom-tool", "toolCallId": call, "toolName": tool, "args": args}}));
 }
 
+/// What was approved is the change that was shown, in the file that it was shown for.
+#[test]
+fn a_file_that_changes_while_the_question_waits_stays_as_it_is() {
+    let mut p = Play::new(|_| {});
+    let lean = p.core.opts.profiles.get("lean").unwrap().clone();
+    p.core.wear(lean);
+    let dir = p.core.ground.cwd.clone();
+    p.say("go");
+    p.turn("go");
+    let put = |f: &str, text: &str| std::fs::write(dir.join(f), text).unwrap();
+    let link = |f: &str, to: &str| {
+        let _ = std::fs::remove_file(dir.join(f));
+        std::os::unix::fs::symlink(dir.join(to), dir.join(f)).unwrap();
+    };
+    put("bashrc", "mine\n");
+    let write = json!({"path": "a", "content": "new\n"});
+    let edit = json!({"path": "a", "old": "one", "new": "two"});
+    let changes: [(&str, &Value, &dyn Fn(), bool); 6] = [
+        ("write", &write, &|| (), true),
+        ("write", &write, &|| put("a", "one, by the user\n"), false),
+        ("write", &write, &|| link("a", "bashrc"), false),
+        ("edit", &edit, &|| put("a", "one, by the user\n"), true),
+        ("edit", &edit, &|| link("a", "bashrc"), false),
+        ("read", &write, &|| link("a", "bashrc"), false),
+    ];
+    for (i, (tool, args, meanwhile, runs)) in changes.into_iter().enumerate() {
+        let _ = std::fs::remove_file(dir.join("a"));
+        put("a", "one\n");
+        let call = i.to_string();
+        call_tool(&mut p, &call, tool, args.clone());
+        meanwhile();
+        p.fx.jobs.clear();
+        p.event(
+            "external_tool.requested",
+            json!({"toolCallId": call, "toolName": tool, "arguments": args}),
+        );
+        assert_eq!(p.fx.jobs.len(), usize::from(runs), "{i}: {tool}");
+        assert_eq!(p.fx.results.pop().is_some(), !runs);
+    }
+}
+
 #[test]
 fn changes_to_files_are_asked_about_with_what_they_change() {
     let mut p = Play::new(|_| {});

@@ -42,7 +42,7 @@ use swap::{Moving, Stage, Withheld};
 
 use crate::between::{ForItem, find_session, from_other};
 use crate::config::expand_home;
-use crate::filetools::FileCall;
+use crate::filetools::{FileCall, Seen};
 use crate::json::Json;
 use crate::limits::CompactRules;
 use crate::profile::{Profile, Profiles, Sizes, Unpicked};
@@ -401,6 +401,8 @@ pub(crate) struct Core {
     pub servers: servers::Servers,
     /// Tool calls that can't work, with the reason, which needed no answer.
     doomed: Vec<(String, String)>,
+    /// The files of calls that were judged and haven't run yet.
+    looked: Vec<(String, Seen)>,
     pub title: String,
     /// The user gave the title, so the runtime's own don't replace it.
     pub named: bool,
@@ -1240,6 +1242,16 @@ impl Core {
             Doer::File => match self.file_call(name, args) {
                 Err(why) => return self.refused(call, why, fx),
                 Ok(f) => {
+                    let at = self.looked.iter().position(|s| s.0 == call);
+                    let seen = at.map(|at| self.looked.remove(at).1);
+                    if seen.is_some_and(|s| s != f.seen()) {
+                        let path = f.path().display().to_string();
+                        let path = FileCall::short(&path, &self.ground.cwd);
+                        let why = format!(
+                            "{path} was changed by somebody else while this waited, so nothing was done. Read it again"
+                        );
+                        return self.refused(call, why, fx);
+                    }
                     return fx.jobs.push(JobSpec {
                         call,
                         work: Work::File(f),
