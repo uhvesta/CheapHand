@@ -441,6 +441,55 @@ fn every_answer_is_in_view_in_a_small_window() {
 }
 
 #[test]
+fn what_cant_be_seen_takes_no_answer() {
+    let ask = |detail: &str| {
+        let mut t = T::new();
+        t.on(bash("a", detail));
+        t.on(Event::Permission {
+            id: "q".into(),
+            call: "a".into(),
+            tool: "bash".into(),
+            detail: detail.into(),
+            why: String::new(),
+            suggest: vec!["bash(rm:*)".into()],
+            edits: false,
+        });
+        t
+    };
+    let mut t = ask("touch a && rm -rf b");
+    for size in [(9, 30), (40, 3), (40, 5), (20, 7)] {
+        t.size = size;
+        t.draw();
+        t.s.chat.now += 1000;
+        t.press(KeyCode::Char('1'));
+        assert_eq!(t.s.chat.questions.len(), 1, "{size:?}");
+    }
+    t.check("no room for a question");
+    // It has to be there for a moment once it shows.
+    t.size = (40, 16);
+    t.draw();
+    t.press(KeyCode::Enter);
+    assert_eq!(t.s.chat.questions.len(), 1);
+    // A list over it hides it as well.
+    t.s.chat.now += 1000;
+    t.key(KeyCode::Char('p'), KeyModifiers::ALT);
+    t.on(Event::Models {
+        failed: String::new(),
+        list: vec![ModelInfo {
+            id: "m".into(),
+            ..ModelInfo::default()
+        }],
+    });
+    t.draw();
+    t.press(KeyCode::Esc);
+    t.press(KeyCode::Char('1'));
+    assert_eq!(t.s.chat.questions.len(), 1);
+    t.s.chat.now += 1000;
+    t.press(KeyCode::Char('1'));
+    assert!(t.s.chat.questions.is_empty());
+}
+
+#[test]
 fn a_question_of_the_models() {
     let mut t = T::new();
     let choice = |label: &str, about: &str| Choice {

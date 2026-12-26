@@ -367,9 +367,14 @@ impl Both {
             return self.draw_main(buf, area);
         }
         if !wide {
+            // What the other one asks takes no key before it shows again.
             return if self.at_side {
+                self.main.chat.shows_question(false);
                 self.draw_side(buf, area)
             } else {
+                if let Some(p) = &mut self.pane {
+                    p.screen.chat.shows_question(false);
+                }
                 self.draw_main(buf, area)
             };
         }
