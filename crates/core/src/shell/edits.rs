@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use super::places::loosen;
+use super::places::{is_kept, loosen};
 use super::reads::{Here, Reader};
 use super::{Script, Simple, Word, unwrapped};
 use crate::glob::fits;
@@ -290,10 +290,10 @@ fn copies(
         if source.symlink_metadata().is_ok_and(|m| m.is_file()) || !deep {
             return true;
         }
-        let new = end.symlink_metadata().is_err();
+        let good = end.symlink_metadata().is_err()
+            && all_fine(&source, &end, &mut MOST_COPIED.clone(), roots);
         moved.push(end);
-        let mut left = MOST_COPIED;
-        new && !holds_guarded(&source, &mut left)
+        good
     })
 }
 
@@ -303,17 +303,37 @@ fn links_in(dir: &Path) -> Option<bool> {
     Some(entries.any(|e| e.and_then(|e| e.file_type()).is_ok_and(|t| t.is_symlink())))
 }
 
-/// Whether anything below `at` has a guarded name, or there is too much to look.
-fn holds_guarded(at: &Path, left: &mut usize) -> bool {
+/// Whether nothing below `at` has a guarded name, no link there would lead from `to`, where all of it
+/// goes, to a place that is asked about, and there isn't too much to look. Another call that is judged
+/// at the same time knows nothing of such a link.
+fn all_fine(at: &Path, to: &Path, left: &mut usize, roots: Roots<'_>) -> bool {
+    if let Ok(leads) = fs::read_link(at) {
+        return to.parent().is_some_and(|d| stays(&d.join(leads), roots));
+    }
     if !at.symlink_metadata().is_ok_and(|m| m.is_dir()) {
-        return false;
+        return true;
     }
     let Ok(entries) = fs::read_dir(at) else {
-        return true;
+        return false;
     };
-    entries.flatten().any(|e| {
+    entries.flatten().all(|e| {
         *left = left.saturating_sub(1);
-        *left == 0 || guarded(&e.file_name().to_string_lossy()) || holds_guarded(&e.path(), left)
+        let name = e.file_name();
+        *left > 0
+            && !guarded(&name.to_string_lossy())
+            && all_fine(&e.path(), &to.join(name), left, roots)
+    })
+}
+
+/// Whether a link to `at` leads to an ordinary place of the project.
+fn stays(at: &Path, roots: Roots<'_>) -> bool {
+    let Some(at) = resolve(at) else { return false };
+    let mut all = roots.all.iter().filter_map(|r| resolve(r));
+    all.any(|r| {
+        at.strip_prefix(r).is_ok_and(|own| {
+            let own = own.to_string_lossy();
+            !own.split('/').any(guarded) && !is_kept(&own, &at)
+        })
     })
 }
 
@@ -528,6 +548,17 @@ mod tests {
         }
         symlink(t.path().join("other"), root.join("d/link")).unwrap();
         symlink(t.path().join("other/x"), root.join("d2/a.txt")).unwrap();
+        for (d, to) in [
+            ("m", "../src/in"),
+            ("m2", "../t"),
+            ("m3", "../src/.git/hooks"),
+            ("m4", "../../id_rsa"),
+            ("m5", "../.env"),
+            ("m6/deep", "../../../other"),
+        ] {
+            fs::create_dir_all(root.join(d)).unwrap();
+            symlink(to, root.join(d).join("l")).unwrap();
+        }
         for f in ["a.txt", "t/.envrc", "d/f"] {
             fs::write(root.join(f), "").unwrap();
         }
@@ -570,7 +601,9 @@ mod tests {
             "mv a.txt b.txt && sed -i 's/a/b/' b.txt",
             "cp -r src/in in2",
             "cp -r src/in in2 && touch a.txt",
-            "mv d e",
+            "cp -r m e",
+            "mv m e",
+            "mv m2 m/e",
             "touch src/*.rs",
             "rm -f src/*.o",
             "cp src/*.rs src/in",
@@ -633,6 +666,14 @@ mod tests {
             "cp -r src d",
             "cp -r src/in in2 && touch in2/x",
             "mv t/.envrc .",
+            // Another call at the same time could write or read through what it puts there.
+            "mv d e",
+            "cp -R d e",
+            "cp -r m3 e",
+            "mv m3 e",
+            "mv m4 e",
+            "cp -r m5 e",
+            "cp -r m6 e",
             // What comes later in the text may come first.
             "for i in a b; do echo x > l/x; cp -P d/link l; done",
             "(sleep 1; echo x > l/x) & cp -P d/link l",
