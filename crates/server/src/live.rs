@@ -184,6 +184,29 @@ impl Live {
         self.busy || self.tasks || self.compacting || !self.own.is_empty() || self.coming || waits
     }
 
+    /// Whether a turn or a command of the user's isn't over.
+    pub fn at_work(&self) -> bool {
+        let waits = |h: &Happened| matches!(&h.event, Event::Queue { list } if !list.is_empty());
+        self.busy
+            || self.compacting
+            || !self.own.is_empty()
+            || self.coming
+            || self.state.get("queue").is_some_and(waits)
+    }
+
+    /// What would end with it, each in a line: commands in the background, and what is done again
+    /// and again.
+    pub fn runs(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if let Some(Event::Tasks { list }) = self.state.get("tasks").map(|h| &h.event) {
+            out.extend(list.iter().map(|t| t.command.clone()));
+        }
+        if let Some(Event::Schedules { list }) = self.state.get("schedules").map(|h| &h.event) {
+            out.extend(list.iter().map(|t| t.text.clone()));
+        }
+        out
+    }
+
     /// Whether something runs on after its turns.
     pub fn has_tasks(&self) -> bool {
         self.tasks

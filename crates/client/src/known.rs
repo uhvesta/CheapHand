@@ -34,7 +34,7 @@ fn now() -> u64 {
 }
 
 /// Writes a file that only its user can read, whole or not at all.
-fn write(at: &Path, text: &str) -> std::io::Result<()> {
+pub(crate) fn write(at: &Path, text: &str) -> std::io::Result<()> {
     if let Some(d) = at.parent() {
         fs::DirBuilder::new()
             .recursive(true)

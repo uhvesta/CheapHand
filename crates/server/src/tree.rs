@@ -6,11 +6,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use cheaphand_core::{
-    SessionInfo, list_sessions, load_about, load_session, losses, now_ms, save_about, spaces_left,
+    SessionInfo, list_sessions, load_about, load_session, losses, now_ms, save_about,
+    sessions_beside, spaces_left,
 };
 use cheaphand_protocol::{
     About, AboutChange, Archived, AttachmentKind, Losses, PullOf, Review, RpcError, Sent, Standing,
-    Why, pull_of,
+    Went, Why, pull_of,
 };
 
 /// Held while something kept about a session is read, changed and written again.
@@ -279,6 +280,10 @@ pub(crate) fn archive(
     if t.get(id).is_none() {
         return Err(RpcError::failed(format!("There is no session {id}.")));
     }
+    if let Some(w) = t.get(id).and_then(|s| s.1.went.as_ref()).filter(|_| !on) {
+        let why = format!("The session goes on on {}, where it was moved to.", w.to);
+        return Err(RpcError::failed(why));
+    }
     let family = t.family(id);
     let mut out = Archived::default();
     if on && !force {
@@ -298,7 +303,7 @@ pub(crate) fn archive(
     for s in family {
         let Some((_, a)) = t.get(s) else { continue };
         let is = a.standing == Standing::Archived;
-        if is == on || !on && when(a) != mine {
+        if is == on || !on && (when(a) != mine || a.went.is_some()) {
             continue;
         }
         let mut a = a.clone();
@@ -309,6 +314,63 @@ pub(crate) fn archive(
         out.sessions.push(s.to_owned());
     }
     Ok(out)
+}
+
+/// The session and all under it, or it alone.
+pub(crate) fn family(home: &Path, id: &str, alone: bool) -> Vec<String> {
+    if alone {
+        return vec![id.to_owned()];
+    }
+    let t = Tree::read(home);
+    let went = |s: &&str| t.get(s).is_some_and(|s| s.1.went.is_some());
+    let all = t.family(id).into_iter();
+    all.filter(|s| *s == id || !went(s))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Puts away what goes on on the machine `to`, whose parcel was `parcel`.
+pub(crate) fn leave(home: &Path, parcel: &str, ids: &[String], to: &str) -> Result<(), RpcError> {
+    let _held = hold();
+    let now = now_ms();
+    // The one that was asked for is last: once it is gone, all are.
+    for id in ids.iter().rev() {
+        let mut a = load_about(home, id);
+        let standing = Standing::Archived;
+        a.apply(AboutChange::Stand { standing }, now, |_| String::new())
+            .map_err(RpcError::bad)?;
+        a.went = Some(Went {
+            to: to.to_owned(),
+            at: now,
+            parcel: parcel.to_owned(),
+        });
+        save(home, id, &a)?;
+    }
+    Ok(())
+}
+
+/// Has a session that went elsewhere go on here as it was, with those that went with it. Says which
+/// these are, and their parcel.
+pub(crate) fn come_back(home: &Path, id: &str) -> Result<(Vec<String>, String), RpcError> {
+    let _held = hold();
+    let Some(w) = load_about(home, id).went else {
+        return Err(RpcError::failed("The session didn't go anywhere."));
+    };
+    let mut out = Vec::new();
+    let all = list_sessions(home).into_iter().chain(sessions_beside(home));
+    for s in all {
+        let mut a = load_about(home, &s.id);
+        if a.went.as_ref().is_none_or(|x| x.parcel != w.parcel) {
+            continue;
+        }
+        let standing = a.was;
+        a.apply(AboutChange::Stand { standing }, now_ms(), |_| String::new())
+            .map_err(RpcError::bad)?;
+        a.went = None;
+        save(home, &s.id, &a)?;
+        out.push(s.id);
+    }
+    Ok((out, w.parcel))
 }
 
 /// What would go for good with these sessions.
