@@ -195,3 +195,19 @@ fn a_low_window_has_room_for_a_question_and_for_lists() {
     s.calm();
     s.check("low-commands");
 }
+
+/// An open terminal leaves room for the message box in a low window.
+#[test]
+fn a_terminal_gives_way_in_a_low_window() {
+    use cheaphand_desktop::desk::Action;
+    let mut s = Scene::sized(700., 400., "light").readied();
+    s.all([user("run the tests"), Event::Idle { aborted: false }]);
+    s.send(Action::NewTerminal);
+    let id = s.terminals()[0];
+    s.send(Action::Shell {
+        id,
+        bytes: b"$ ls\r\nCargo.toml  src\r\n$ ".to_vec(),
+    });
+    s.calm();
+    s.check("low-terminal");
+}

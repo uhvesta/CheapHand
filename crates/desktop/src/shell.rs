@@ -1350,7 +1350,7 @@ impl Render for Shell {
         let (sidebar, panel, _) = self.split(window);
         self.high = f32::from(window.viewport_size().height);
         if self.store.with_state(|d| d.terminal_in_view().is_some()) {
-            self.high -= terminal::HIGH;
+            self.high -= terminal::high(window);
         }
         let act = |it: Do| {
             cx.listener(move |this: &mut Self, (), window, cx| this.act(it.clone(), window, cx))
