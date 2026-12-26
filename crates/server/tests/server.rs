@@ -519,6 +519,9 @@ async fn a_port_wants_the_token() {
     };
     let f = r.front().await;
     let at = r.w.path("home/token");
+    assert!(at.exists(), "it is there as soon as the server is");
+    // It has the port once it answers.
+    f.client.sessions("").await.unwrap();
     let mode = std::fs::metadata(&at).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o600);
     let token = r.w.read("home/token").trim().to_owned();

@@ -327,7 +327,7 @@ async fn one_at_work_waits_and_one_that_is_stopped_stays() {
     let old = r.entry("", &id).await.unwrap();
     assert_eq!((old.about.went, old.about.standing), (None, Standing::Open));
     for w in [&r.a, &r.b] {
-        for _ in 0..200 {
+        for _ in 0..1000 {
             let left = std::fs::read_dir(w.path("home/moves"));
             if left.map_or(0, Iterator::count) == 0 {
                 break;

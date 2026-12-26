@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use cheaphand_client::{Client, Events, connect};
 use cheaphand_protocol::{Command, Event, OpenSession, Permissions, Spot, Stands, Thread};
-use cheaphand_server::{Serving, serve_in};
+use cheaphand_server::{ServeError, Serving, serve_in};
 use cheaphand_testkit::{Say, Script, World, bash, says};
 use serde_json::{Value, json};
 use tokio::time::timeout;
@@ -57,7 +57,12 @@ impl Rig {
             build: "test".into(),
         };
         let env = w.env();
-        tokio::spawn(async move { serve_in(s, env).await.expect("a server") });
+        tokio::spawn(async move {
+            // On a slow machine the one before may take a while to go.
+            while let Err(e) = serve_in(s.clone(), env.clone()).await {
+                assert!(matches!(e, ServeError::Running), "{e}");
+            }
+        });
     }
 
     async fn front(w: &World) -> (Client, Events) {

@@ -92,17 +92,7 @@ pub fn token_path(home: &Path) -> PathBuf {
 }
 
 /// Whoever is on this machine can reach a port, so only one who knows the token gets in.
-async fn open_port(home: &Path, n: u16) -> Result<Port, ServeError> {
-    // Connections of a server that just left may hold it for a moment, on a Mac above all.
-    let mut tries = 0;
-    let listener = loop {
-        match TcpListener::bind((Ipv4Addr::LOCALHOST, n)).await {
-            Err(e) if e.kind() == io::ErrorKind::AddrInUse && tries < 30 => tries += 1,
-            r => break r,
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    };
-    let listener = listener.map_err(|source| ServeError::Port { port: n, source })?;
+fn token_of(home: &Path) -> Result<String, ServeError> {
     let path = token_path(home);
     let kept = fs::read_to_string(&path).unwrap_or_default();
     let mut token = kept.trim().to_owned();
@@ -118,11 +108,25 @@ async fn open_port(home: &Path, n: u16) -> Result<Port, ServeError> {
             .map_err(at(&path))?;
     }
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).map_err(at(&path))?;
+    Ok(token)
+}
+
+async fn open_port(home: &Path, n: u16, token: String) -> Result<Port, ServeError> {
+    // Connections of a server that just left may hold it for a moment, on a Mac above all.
+    let mut tries = 0;
+    let listener = loop {
+        match TcpListener::bind((Ipv4Addr::LOCALHOST, n)).await {
+            Err(e) if e.kind() == io::ErrorKind::AddrInUse && tries < 30 => tries += 1,
+            r => break r,
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    let listener = listener.map_err(|source| ServeError::Port { port: n, source })?;
     if let Ok(a) = listener.local_addr() {
         eprintln!(
             "Port {}, for whoever has the token in {}.",
             a.port(),
-            path.display()
+            token_path(home).display()
         );
     }
     Ok(Port { listener, token })
@@ -204,6 +208,11 @@ pub async fn serve_in(s: Serving, env: Env) -> Result<(), ServeError> {
         Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(at(&path)(e)),
         _ => {}
     }
+    // Whoever finds the server there finds the token too.
+    let port = match s.port {
+        Some(n) => Some((n, token_of(&s.home)?)),
+        None => None,
+    };
     // Whoever can open it can run commands as the user, so nobody else ever may. The mask is the
     // whole program's, so it leaves alone what a folder needs that another thread makes meanwhile.
     let old = umask(Mode::from_raw_mode(0o077));
@@ -217,8 +226,8 @@ pub async fn serve_in(s: Serving, env: Env) -> Result<(), ServeError> {
     })?;
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).map_err(at(&path))?;
     let _socket = Socket(path.clone());
-    let port = match s.port {
-        Some(n) => Some(open_port(&s.home, n).await?),
+    let port = match port {
+        Some((n, token)) => Some(open_port(&s.home, n, token).await?),
         None => None,
     };
     let (home, of) = (s.home.clone(), env.clone());
