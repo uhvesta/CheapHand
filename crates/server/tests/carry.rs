@@ -5,9 +5,9 @@ use std::process::Command as Program;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use cheaphand_client::{Client, Fleet, Leg, News, NotMoved, Place, Stop, Told, connect};
+use cheaphand_client::{Client, Fleet, News, NotMoved, Place, Stop, Told, connect};
 use cheaphand_protocol::{
-    Command, Event, Happened, How, OpenSession, SessionEntry, Standing, Take,
+    Command, Event, Happened, Haul, How, Leg, OpenSession, SessionEntry, Standing, Take,
 };
 use cheaphand_server::{Serving, serve_in};
 use cheaphand_testkit::{Script, World, bash, says};
@@ -274,13 +274,26 @@ async fn one_at_work_waits_and_one_that_is_stopped_stays() {
         ..Take::default()
     };
     let h = r.fleet.weigh("", "box", take.clone()).await.unwrap();
-    assert_eq!(h.going.busy.len(), 1);
-    let e = r.fleet.carry(h, Stop::default(), |_| {}).await.unwrap_err();
-    assert!(
-        matches!(&e, NotMoved::Failed(w) if w.contains("at work")),
-        "{e:?}"
-    );
-    r.client("").command(&id, &Command::Abort).await.unwrap();
+    assert_eq!(h.going.busy, [id.clone()]);
+    let ask = json!({"take": h.take, "room": h.room, "sessions": [id]});
+    let e = r.client("").call("move.pack", ask).await.unwrap_err();
+    assert!(e.message.contains("at work"), "{e:?}");
+    // It waits for the end of the turn, and stops that where it is told to.
+    let stop = Stop::default();
+    let press = stop.clone();
+    let e = r.fleet.carry(h.clone(), stop, move |l| {
+        assert_eq!(l, Leg::Waiting);
+        press.press();
+    });
+    assert_eq!(e.await.unwrap_err(), NotMoved::Stopped);
+    let stop = Stop::default();
+    let press = stop.clone();
+    let h = Haul { halt: true, ..h };
+    let e = r.fleet.carry(h, stop, move |l| {
+        assert_ne!(l, Leg::Waiting);
+        press.press();
+    });
+    assert_eq!(e.await.unwrap_err(), NotMoved::Stopped);
     r.until("", |e| matches!(e, Event::Idle { .. })).await;
 
     // Stopped at every point where that can be.

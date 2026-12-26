@@ -34,7 +34,7 @@ use crate::far::{After, Asks, Lost};
 use crate::wire::{Link, Shared, Wire, run_far, run_here};
 
 pub use asks::{ASKS, Asking, Hush, Kind as Asked, Question, pass_on};
-pub use carry::{Arrived, Haul, Leg, NotMoved, Stop};
+pub use carry::{Arrived, NotMoved, Stop};
 pub use far::{BRIDGE, Far, Host, NoHost, OWN_SETTINGS, Own, Place};
 pub use fleet::{Fleet, Need, News, Told};
 pub use names::ssh_names;

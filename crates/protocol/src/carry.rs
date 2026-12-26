@@ -36,7 +36,7 @@ pub struct Going {
     pub roots: Vec<GoingRoot>,
     /// Files that only go along if somebody says so: Git ignores them, or keys are kept in them.
     pub asks: Vec<GoingFile>,
-    /// Titles of those that are at work or wait for an answer. Nothing goes before that is over.
+    /// Those that are at work or wait for an answer, by their ids. Nothing goes before that is over.
     pub busy: Vec<String>,
     /// What runs in them, and ends when they go.
     pub ends: Vec<String>,
@@ -213,4 +213,32 @@ pub struct Placed {
     pub cwd: String,
     /// What its user should know, each in a line.
     pub notes: Vec<String>,
+}
+
+/// A session that is to go from one machine to another, as both were asked about it. A front end
+/// has it from its connections, which know the machines by these names.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Haul {
+    pub from: String,
+    pub to: String,
+    pub take: Take,
+    pub going: Going,
+    pub room: Room,
+    /// Turns that aren't over are stopped, and not waited for.
+    pub halt: bool,
+}
+
+/// What there is to say of a session on its way.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Leg {
+    /// Its turn isn't over.
+    Waiting,
+    Packing,
+    /// So many bytes are there, of all.
+    Sending(u64, u64),
+    Placing,
+    /// It goes on once this machine is there again.
+    Away(String),
+    /// Nothing can stop it any more.
+    Settling,
 }

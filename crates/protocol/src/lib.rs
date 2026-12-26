@@ -26,8 +26,8 @@ pub use api::{
     SkillList,
 };
 pub use carry::{
-    Checkout, Going, GoingFile, GoingRoot, GoingSession, How, Known, Needs, Parcel, Placed, Plot,
-    Room, RoomRoot, Take, Went,
+    Checkout, Going, GoingFile, GoingRoot, GoingSession, Haul, How, Known, Leg, Needs, Parcel,
+    Placed, Plot, Room, RoomRoot, Take, Went,
 };
 pub use command::{BadCommand, Command, Decision, IntentTo, Keep};
 pub use event::{

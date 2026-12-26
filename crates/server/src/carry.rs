@@ -303,7 +303,7 @@ impl Hub {
         let mut going = Going::default();
         for (s, l) in self.live.iter().filter(|(s, _)| ids.contains(s)) {
             if l.at_work() || self.here(s, l).asks {
-                going.busy.push(l.title());
+                going.busy.push(s.clone());
             }
             going.ends.extend(l.runs());
         }

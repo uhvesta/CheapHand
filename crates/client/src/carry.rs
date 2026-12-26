@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use cheaphand_protocol::{Going, Parcel, Placed, Room, RpcError, Take};
+use cheaphand_protocol::{Going, GoingFile, Haul, Leg, Parcel, Placed, Room, RpcError, Take};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -30,30 +30,6 @@ const PAUSE: Duration = Duration::from_secs(1);
 const HOLD: Duration = Duration::from_secs(30);
 /// How often it is packed anew where something changed meanwhile.
 const TRIES: usize = 3;
-
-/// What there is to say of a session on its way.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Leg {
-    Packing,
-    /// So many bytes are there, of all.
-    Sending(u64, u64),
-    Placing,
-    /// It goes on once this machine is there again.
-    Away(String),
-    /// Nothing can stop it any more.
-    Settling,
-}
-
-/// A session that is to go from one machine to another, as both were asked about it. The machines
-/// have the names of the [`Fleet`].
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Haul {
-    pub from: String,
-    pub to: String,
-    pub take: Take,
-    pub going: Going,
-    pub room: Room,
-}
 
 /// A session that has arrived.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -118,6 +94,22 @@ fn kept_at(home: &Path) -> PathBuf {
     home.join("machines").join("moves")
 }
 
+/// Files that nobody was asked about, as they weren't there yet.
+fn unasked(asked: &[GoingFile], now: &[GoingFile]) -> Option<String> {
+    let new = now
+        .iter()
+        .filter(|n| !asked.iter().any(|a| a.path == n.path));
+    let new: Vec<&str> = new.map(|n| n.path.as_str()).collect();
+    let more = new.len().saturating_sub(3);
+    let rest = if more > 0 {
+        format!(" and {more} more")
+    } else {
+        String::new()
+    };
+    let few = new[..new.len() - more].join(", ");
+    (!new.is_empty()).then(|| format!("New since you were asked, and left there: {few}{rest}."))
+}
+
 /// Those that weren't carried through. Each is a file, as several windows may write.
 fn open_ones(home: &Path) -> Vec<Open> {
     let all = fs::read_dir(kept_at(home)).into_iter().flatten().flatten();
@@ -150,6 +142,7 @@ impl Fleet {
             take,
             going,
             room,
+            halt: false,
         })
     }
 
@@ -186,10 +179,15 @@ impl Fleet {
         tell: impl Fn(Leg) + Send + Sync,
     ) -> Result<Arrived, NotMoved> {
         let mut left = TRIES;
+        let asked = h.going.asks.clone();
         loop {
             left -= 1;
+            let way = async {
+                self.wait_for_it(&mut h, &tell).await?;
+                self.bring(&h, &tell).await
+            };
             let r = tokio::select! {
-                r = self.bring(&h, &tell) => r,
+                r = way => r,
                 () = stop.pressed() => {
                     self.let_go(&h);
                     return Err(NotMoved::Stopped);
@@ -225,9 +223,11 @@ impl Fleet {
             }
             match self.through(&o, &tell).await {
                 Ok(()) => {
+                    let mut notes = there.notes;
+                    notes.extend(unasked(&asked, &h.going.asks));
                     return Ok(Arrived {
                         cwd: there.cwd,
-                        notes: there.notes,
+                        notes,
                     });
                 }
                 Err(e) if left == 0 || stop.is_pressed() => return Err(e.into()),
@@ -246,6 +246,38 @@ impl Fleet {
                 }
             }
         }
+    }
+
+    /// Nothing goes before the turns in it are over, which end at once where that is wanted.
+    async fn wait_for_it(
+        &self,
+        h: &mut Haul,
+        tell: &(dyn Fn(Leg) + Send + Sync),
+    ) -> Result<(), RpcError> {
+        if h.halt {
+            for s in &h.going.busy {
+                let _ = self
+                    .call(&h.from, "session.abort", json!({"session": s}))
+                    .await;
+            }
+        }
+        while !h.going.busy.is_empty() {
+            if !h.halt {
+                tell(Leg::Waiting);
+            }
+            sleep(PAUSE).await;
+            let ask = serde_json::to_value(&h.take).unwrap_or_default();
+            h.going = read_as(self.insist(&h.from, "move.look", ask, tell).await?)?;
+            if h.going.busy.is_empty() {
+                // The turn may have changed what that machine has to have.
+                let ask = json!({"going": h.going});
+                h.room = read_as(self.insist(&h.to, "move.room", ask, tell).await?)?;
+                if !h.room.no.is_empty() {
+                    return Err(RpcError::failed(h.room.no.clone()));
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Packs it, takes it over and has it laid out there.

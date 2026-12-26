@@ -1104,6 +1104,20 @@ impl Core {
         }
     }
 
+    /// What the model is to hear with the next message, whoever sends that: also what the user said
+    /// that never came to it.
+    pub fn untold(&self) -> String {
+        let mut out = self.came.clone();
+        for u in &self.unheard {
+            let gap = if out.is_empty() { "" } else { "\n\n" };
+            out.push_str(&format!(
+                "{gap}The user said this before, and you haven't read it: {}",
+                said(u)
+            ));
+        }
+        out
+    }
+
     /// Keeps what the user said and the model never got.
     pub(super) fn not_heard(&mut self, mut prompts: Vec<String>, fx: &mut Fx) {
         prompts.retain(|p| !said(p).is_empty());
