@@ -332,7 +332,9 @@ There are `macos_arm64`, `macos_x86_64`, `linux_arm64` and `linux_x86_64`; the L
 
 `tools/release.sh` builds and packs a release for each system into `dist/`. It publishes nothing. Windows isn't supported.
 
-A desktop window is on its way in `crates/desktop`, and not finished: some of what it shows does nothing yet. On Linux `cargo run -p cheaphand-desktop` opens it, once `cargo build -p cheaphand` has put the program beside it that is its server; it takes a graphics driver for Vulkan and the libraries that `.github/workflows/check.yml` names. `tools/desktop.sh linux` and `tools/desktop.sh macos` pack it.
+Every push to `main` that passes the checks and changes what ships is released, on GitHub and in the Homebrew tap, once its files install and start on Linux. The rules are in `release.toml` and `tools/release-version.sh`.
+
+A desktop window is on its way in `crates/desktop`, and not finished: some of what it shows does nothing yet. On Linux `cargo run -p cheaphand-desktop` opens it, once `cargo build -p cheaphand` has put the program beside it that is its server; it takes a graphics driver for Vulkan and the libraries that `.github/actions/cargo/action.yml` names. `tools/desktop.sh linux` and `tools/desktop.sh macos` pack it.
 
 ## License
 

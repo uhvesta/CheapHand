@@ -1,0 +1,78 @@
+# Installs a release from uhvesta/homebrew-tap as anybody does, on Linux and on both kinds of Mac.
+# The release is out by then, and doesn't wait for this: GitHub is often short of Macs. Where this
+# fails, the release has to be put right with the next one.
+name: Installed
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  version:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Find what was released
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.event.workflow_run.id }}
+        run: |
+          if [ -z "$RUN" ]; then
+            version=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name | ltrimstr("v")')
+          elif [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/artifacts?name=published" --jq .total_count)" -gt 0 ]; then
+            gh run download "$RUN" --repo "$GITHUB_REPOSITORY" --name published
+            version=$(cat version)
+          else
+            echo "That run released nothing."
+            exit 0
+          fi
+          echo "version=$version" | tee -a "$GITHUB_OUTPUT"
+  installed:
+    needs: version
+    if: needs.version.outputs.version != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, macos-15-intel]
+    # Where no Mac comes, only the newest release waits for one.
+    concurrency:
+      group: installed-${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      HOMEBREW_NO_ENV_HINTS: "1"
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - name: Put Homebrew on the path
+        if: runner.os == 'Linux'
+        run: echo "/home/linuxbrew/.linuxbrew/bin" >> "$GITHUB_PATH"
+      - name: Install the program
+        run: |
+          brew update
+          brew tap uhvesta/tap
+          brew trust uhvesta/tap 2>/dev/null || true
+          brew install uhvesta/tap/cheaphand
+          brew test uhvesta/tap/cheaphand
+          cheaphand --version
+          # A newer release may have come out meanwhile.
+          is=$(cheaphand --version | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1)
+          [ "$(printf '%s\n' "$VERSION" "$is" | sort -V | head -n 1)" = "$VERSION" ]
+          cheaphand setup
+      - name: Install the app, and open it
+        if: runner.os == 'macOS'
+        run: |
+          brew install --cask uhvesta/tap/cheaphand-desktop
+          app=/Applications/cheaphand.app
+          codesign --verify --deep --strict "$app"
+          if xattr -p com.apple.quarantine "$app" 2>/dev/null; then echo "It is still marked as a download." >&2; exit 1; fi
+          open "$app"
+          sleep 20
+          pgrep -fl cheaphand-desktop

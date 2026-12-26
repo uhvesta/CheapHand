@@ -27,7 +27,8 @@ step "Install it"
 brew tap-new --no-git cheaphand/try > /dev/null
 python3 "$tools/tap.py" "$version" "$folder" "$(brew --repository cheaphand/try)" "file://$folder"
 brew trust cheaphand/try 2>/dev/null || true
-brew style cheaphand/try
+# It takes programs that Homebrew builds from source on an Intel Mac, which takes half an hour.
+if [ "$(uname)" = Linux ]; then brew style cheaphand/try; fi
 brew install cheaphand/try/cheaphand
 brew test cheaphand/try/cheaphand
 cheaphand=$(command -v cheaphand)
@@ -61,6 +62,6 @@ if "$cheaphand" -p hello > "$home/answer" 2>&1; then
 fi
 cat "$home/answer"
 grep -q "not signed in" "$home/answer"
-! grep -q "panicked at" "$home/answer"
+if grep -q "panicked at" "$home/answer"; then exit 1; fi
 "$cheaphand" stop || true
 step "cheaphand $version installs and starts"

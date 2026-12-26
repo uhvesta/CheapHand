@@ -23,6 +23,9 @@ for system in "$@"; do
     mkdir -p "dist/$name"
     cp -fL bazel-bin/crates/cli/cheaphand "dist/$name/cheaphand"
     chmod 755 "dist/$name/cheaphand"
+    # The window is packed with it (tools/desktop.sh).
+    mkdir -p "dist/parts/$system"
+    cp -f "dist/$name/cheaphand" "dist/parts/$system/"
     cp README.md LICENSE THIRD-PARTY-NOTICES.md "dist/$name/"
     python3 tools/licenses.py "$triple" > "dist/$name/LICENSES-OF-CRATES.txt"
     tar -czf "dist/$name.tar.gz" -C dist "$name"

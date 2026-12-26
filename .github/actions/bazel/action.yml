@@ -1,0 +1,39 @@
+# Gets what Bazel made and fetched before. GitHub keeps 10 GB of all caches together, and drops the
+# ones that weren't used for the longest. So they are saved once for each set of crates and tools, by
+# main alone, and not with every push: with that, each push dropped what the next one needed.
+name: Bazel's cache
+description: Restores what Bazel made before, and has it kept
+inputs:
+  name:
+    description: Which cache
+    required: true
+outputs:
+  key:
+    description: What to keep it as
+    value: ${{ steps.key.outputs.key }}
+  hit:
+    description: Whether it is there for these very crates and tools
+    value: ${{ steps.restore.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - id: key
+      shell: bash
+      run: echo "key=bazel2-${{ inputs.name }}-${{ hashFiles('MODULE.bazel', 'MODULE.bazel.lock', 'Cargo.lock', '.bazelversion', 'bazel/**') }}" >> "$GITHUB_OUTPUT"
+    - id: restore
+      uses: actions/cache/restore@v5
+      with:
+        path: |
+          ~/.cache/bazel-disk
+          ~/.cache/bazel-repo
+        key: ${{ steps.key.outputs.key }}
+        restore-keys: bazel2-${{ inputs.name }}-
+    - shell: bash
+      run: |
+        mkdir -p ~/.cache/bazel-disk ~/.cache/bazel-repo
+        touch "$RUNNER_TEMP/restored"
+        # Of what it fetches only the archives are kept, and not the same again unpacked.
+        {
+          echo "common --disk_cache=$HOME/.cache/bazel-disk --repository_cache=$HOME/.cache/bazel-repo"
+          echo "common --repo_contents_cache="
+        } > user.bazelrc
