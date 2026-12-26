@@ -57,7 +57,7 @@
   Chat · Asks first · @ names a file                                    gpt-x │
 
 === a draft that needs an intent
-  Chat  Nothing starts while it is a dra…  Ctrl-X O to the intent · Esc back  │  Open the shop › Customer accounts  needs intent
+  Chat  Nothing starts while it is a dra…  Ctrl-X O to the intent · Esc back  │  Open the shop › Customer accou…  next to settle
                                                                               │
                                                                               │  Wish lists
                                                                               │
@@ -107,7 +107,7 @@
         · Codes for one customer only
     ▾ · Customer accounts  0 of 2 done
         ○ Sign in with e-mail  waits for Customer accounts
-        · Wish lists  needs intent
+        · Wish lists  next to settle
       · Product photos
     ● Fix the build  working
       Why the build takes long  you are here
@@ -125,7 +125,7 @@
   Enter adds it · Tab under it · Esc leaves it
 
 === a new one with its chat
-  Open the shop › Checkout                                needs intent
+  Open the shop › Checkout                              next to settle
 
   Gift cards
 
@@ -230,7 +230,7 @@
         · Codes for one customer only
     ▾ · Customer accounts  0 of 2 done
         ○ Sign in with e-mail  waits for Customer accounts
-        · Wish lists  needs intent
+        · Wish lists  next to settle
       · Product photos
     ● Fix the build  working
       Why the build takes long  you are here
@@ -432,7 +432,7 @@
 
   ▾ ○ Open the shop  2 of 9 done
     ▾ · Customer accounts  0 of 2 done
-›       · Wish lists  needs intent
+›       · Wish lists  next to settle
 
 
 
@@ -468,7 +468,7 @@
         · Codes for one customer only
     ▾ · Customer accounts  0 of 2 done
         ○ Sign in with e-mail  waits for Customer accounts
-        · Wish lists  needs intent
+        · Wish lists  next to settle
       · Product photos
     ● Fix the build  working
       Why the build takes long  you are here
@@ -551,7 +551,7 @@
         · Codes for one customer only
     ▾ · Customer accounts  0 of 2 done
         ○ Sign in with e-mail  waits for Customer accounts
-        · Wish lists  needs intent
+        · Wish lists  next to settle
       · Product photos
     ● Fix the build  working
       Why the build takes long  you are here
@@ -607,7 +607,7 @@
         · Codes for one customer only
     ▾ · Customer accounts  0 of 2 done
         ○ Sign in with e-mail  waits for Customer accounts
-        · Wish lists  needs intent
+        · Wish lists  next to settle
       · Product photos
     ● Fix the build  working
       Why the build takes long  you are here

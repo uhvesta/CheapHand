@@ -69,6 +69,8 @@ pub enum Word {
         ok: bool,
         new: Option<(String, String)>,
     },
+    /// It has another title since its intent says what it is for, which shows without a word.
+    Called { title: String },
     /// Something about its work changed, which it is told with the next message.
     Heard { text: String },
     /// What came of something that it did a moment ago. It is told at the next step.

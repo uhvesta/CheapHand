@@ -87,7 +87,9 @@ impl Planner {
             Mark::NeedsYou if !i.is_some_and(says_done) && !r.says.is_empty() => {
                 (r.says.clone(), WARN)
             }
-            Mark::Draft | Mark::Ready if !r.says.is_empty() && !r.needs && !r.settle => (small(&r.says), FAINT),
+            Mark::Draft | Mark::Ready if !r.says.is_empty() && !r.needs && !r.settle => {
+                (small(&r.says), FAINT)
+            }
             Mark::Draft | Mark::Done if !on && !r.needs && !r.settle => (String::new(), FAINT),
             Mark::Ready if !on && !r.next => (String::new(), FAINT),
             Mark::Chat if !r.says.is_empty() => (r.says.clone(), FAINT),

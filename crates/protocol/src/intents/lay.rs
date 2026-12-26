@@ -166,7 +166,9 @@ impl Intents {
                 not.extend(self.get(by).and_then(|i| keeps_goal(i, l).err()));
             } else if !l.id.is_empty() {
                 let named = |k: &&String| self.get(k).is_some_and(|i| i.title == l.id);
-                let fits = known[1..].iter().filter(|k| k.starts_with(&l.id) || named(k));
+                let fits = known[1..]
+                    .iter()
+                    .filter(|k| k.starts_with(&l.id) || named(k));
                 let fits: Vec<_> = fits.collect();
                 match (fits.as_slice(), fits.first().and_then(|id| self.of(id))) {
                     ([id], Some(i)) => {
@@ -420,11 +422,18 @@ mod tests {
         let no = |t: &mut Intents, text: &str, why: &str| {
             let was = t.clone();
             let e = lay(t, text).unwrap_err();
-            assert!(e.starts_with("Nothing was laid out. ") && e.contains(why), "{e}");
+            assert!(
+                e.starts_with("Nothing was laid out. ") && e.contains(why),
+                "{e}"
+            );
             assert_eq!(*t, was, "nothing of it");
         };
         const PAY: &str = r#"[{"title": "Pay", "open": "Which bank?"}, {"title": "Imprint", "open": "Whose name?"}]"#;
-        no(&mut t, PAY, "The goal of this session isn't written down yet");
+        no(
+            &mut t,
+            PAY,
+            "The goal of this session isn't written down yet",
+        );
         no(
             &mut t,
             r#"[{"id": "this", "intent": "What: A shop\nDone when: It sells\nOpen: To whom?"}, {"title": "Pay", "open": "x"}]"#,
@@ -453,11 +462,25 @@ mod tests {
             "\"Ship\" is new itself.",
         );
         // Once it is settled the next one of its level comes before those under it.
-        lay(&mut t, r#"{"id": "Pay", "intent": "Done when: Cards work"}"#).unwrap();
+        lay(
+            &mut t,
+            r#"{"id": "Pay", "intent": "Done when: Cards work"}"#,
+        )
+        .unwrap();
         assert_eq!(t.to_settle(), ["3-id"]);
-        lay(&mut t, r#"{"id": "2", "under": [{"title": "Look at two", "open": "x"}]}"#).unwrap();
+        lay(
+            &mut t,
+            r#"{"id": "2", "under": [{"title": "Look at two", "open": "x"}]}"#,
+        )
+        .unwrap();
         assert_eq!(t.to_settle(), ["3-id"]);
-        change(&mut t, "3-id", IntentChange::Text { text: "A page".into() });
+        change(
+            &mut t,
+            "3-id",
+            IntentChange::Text {
+                text: "A page".into(),
+            },
+        );
         assert_eq!(t.to_settle(), ["4-id"]);
         // What was said once for all holds for all under it.
         let all = r#"{"id": "4", "by_yourself": true, "under": [{"title": "A", "open": "x", "under": [{"title": "B", "open": "x"}]}]}"#;
@@ -466,9 +489,16 @@ mod tests {
         // A goal that is ready is the user's.
         change(&mut t, "s", IntentChange::Ready { under: false });
         let other = r#"{"id": "this", "intent": "Done when: It sells more"}"#;
-        no(&mut t.clone(), other, "marked the intent of this session as ready");
+        no(
+            &mut t.clone(),
+            other,
+            "marked the intent of this session as ready",
+        );
         lay(&mut t, r#"{"title": "Ship", "open": "Where to?"}"#).unwrap();
-        assert!(!t.get("s").unwrap().draft, "more under it changes nothing of it");
+        assert!(
+            !t.get("s").unwrap().draft,
+            "more under it changes nothing of it"
+        );
     }
 
     #[test]
@@ -476,8 +506,7 @@ mod tests {
         let mut t = session();
         lay(&mut t, SHOP).unwrap();
         let before = t.clone();
-        let more =
-            r#"[{"id": "2", "intent": "Cards work"}, {"title": "Ship", "open": "Where to?", "by_yourself": true}]"#;
+        let more = r#"[{"id": "2", "intent": "Cards work"}, {"title": "Ship", "open": "Where to?", "by_yourself": true}]"#;
         let lot = lay(&mut t, more).unwrap();
         assert_eq!((lot.added.len(), lot.changed.len()), (1, 1));
         assert!(!t.get("2-id").unwrap().needs_intent());

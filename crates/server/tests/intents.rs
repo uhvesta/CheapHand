@@ -413,7 +413,10 @@ async fn a_tree_is_made_with_the_user_one_step_after_the_other() {
     let heard = || w.model.asked().last().unwrap()["messages"].to_string();
     f.turn(&s, "Lay out the shop").await;
     let told = heard();
-    assert!(told.contains("The goal of this session isn't written down yet"), "{told}");
+    assert!(
+        told.contains("The goal of this session isn't written down yet"),
+        "{told}"
+    );
     assert_eq!(f.intents().await.intents.len(), 1);
 
     // The goal is the intent of the session, and what its agent hears of it.
@@ -434,10 +437,15 @@ async fn a_tree_is_made_with_the_user_one_step_after_the_other() {
     // Without anything under it, it is done here, where the agent has no way to say that it is.
     f.call("intents.undo", json!({"session": s})).await.unwrap();
     f.change(&s, READY).await;
-    f.call("intents.start", json!({"session": s})).await.unwrap();
+    f.call("intents.start", json!({"session": s}))
+        .await
+        .unwrap();
     let t = f.until(|t| is(t, &s, Stage::NeedsYou)).await;
     let why = t.of(&s).unwrap().why.clone().unwrap();
-    assert_eq!((why.kind, why.text.as_str()), (WhyKind::SaysDone, "I built it."));
+    assert_eq!(
+        (why.kind, why.text.as_str()),
+        (WhyKind::SaysDone, "I built it.")
+    );
     assert!(file.exists());
     f.client.stop(true).await.unwrap();
 }

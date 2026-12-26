@@ -146,7 +146,9 @@ impl Intent {
         let parts = parts_of(&self.text);
         let part = |name: &str| parts.iter().find(|p| p.0 == name).map(|p| title_line(&p.1));
         let none = |t: &String| {
-            let t = t.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+            let t = t
+                .trim_matches(|c: char| !c.is_alphanumeric())
+                .to_lowercase();
             !matches!(t.as_str(), "" | "none" | "nothing" | "n/a")
         };
         match part("Open").filter(none) {

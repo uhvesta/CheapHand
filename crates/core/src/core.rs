@@ -816,6 +816,17 @@ impl Core {
 
     // ------------------------------------------------------------ commands
 
+    /// The session gets this title for good.
+    pub fn is_called(&mut self, title: &str, fx: &mut Fx) {
+        self.title = first_line(title, 80);
+        self.named = true;
+        let name = self.of(json!({"name": self.title}));
+        fx.call("session.name.set", name, Ask::Other);
+        fx.events.push(Event::Title {
+            text: self.title.clone(),
+        });
+    }
+
     pub fn command(&mut self, cmd: Command, now: u64, fx: &mut Fx) {
         match cmd {
             Command::Prompt { text, queue: false } => self.say(Say::new(text), now, fx),
@@ -898,16 +909,7 @@ impl Core {
             Command::Uncompact { id } => self.uncompact(&id, fx),
             Command::Context if self.ready => self.ask_room(true, fx),
             Command::Rename { title } => {
-                self.title = first_line(&title, 80);
-                self.named = true;
-                fx.call(
-                    "session.name.set",
-                    self.of(json!({"name": self.title})),
-                    Ask::Other,
-                );
-                fx.events.push(Event::Title {
-                    text: self.title.clone(),
-                });
+                self.is_called(&title, fx);
                 fx.note(format!("This session is called \"{}\" now.", self.title));
             }
             Command::Mode { mode } => self.set_mode(mode, fx),

@@ -81,6 +81,10 @@ impl Engine {
                 let main = self.core.session.clone();
                 self.answer_for(&main, &spec, d).await;
             }
+            Word::Called { title } => {
+                self.with_core(|c, _, fx| c.is_called(&title, fx)).await;
+                self.save();
+            }
             Word::Heard { text } => {
                 self.core.learn(text);
                 if !self.core.title.is_empty() {
