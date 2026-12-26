@@ -131,6 +131,7 @@ impl Chat {
             )
         };
         let own = builtins().iter();
+        let own = own.filter(|b| self.is_here(b.name));
         let own = own.filter_map(|b| Some((self.name_command(b), self.about_command(b)?, b.name)));
         let kept = self.folder.commands.iter().chain(&self.folder.skills);
         // The command starts this one, or opens the chat that it is for.
@@ -331,9 +332,9 @@ impl Chat {
                 self.switch_server(&name, on);
             }
             Pick::ServerTools(name) => self.tell_tools(&name),
-            Pick::Task(id) => self.offer_task(&id),
-            Pick::TaskOutput(id) => self.show_output(&id),
-            Pick::Kill(id) => self.tell(Command::Kill { id }),
+            Pick::Agent(call) => self.effects.push(Effect::Agent { call, listed: true }),
+            Pick::Running(call) => self.go_to_call(&call),
+            Pick::Task { id, call } => self.open_task(&id, &call),
             Pick::Schedule(s) => {
                 let items = vec![
                     Item::new("Take it away", "", Pick::Unschedule(s.id)),
@@ -544,7 +545,7 @@ impl Chat {
                 self.ask(Ask::Archived);
             }
             "delete" => self.delete(),
-            "tasks" => self.offer_tasks(),
+            "tasks" => self.offer_work(None),
             "every" => self.schedule(rest, false),
             "after" => self.schedule(rest, true),
             "schedules" => self.offer_schedules(),

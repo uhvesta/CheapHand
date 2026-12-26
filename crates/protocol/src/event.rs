@@ -109,11 +109,13 @@ pub struct Schedule {
     pub due: u64,
 }
 
-/// A command in the background.
+/// A command in the background, or a sub-agent, which has no log.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TaskInfo {
     pub id: String,
+    /// The tool call that started it.
+    pub call: String,
     pub command: String,
     /// `running`, or how it ended.
     pub status: String,
@@ -523,6 +525,20 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         handed: bool,
     },
+    /// More about the sub-agent that the call `call` of the `agent` tool started: a few words on what
+    /// it is for, the named agent that it works as, the model it is on, and what it used so far.
+    /// What isn't known is empty. The latest one holds.
+    Agent {
+        call: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        title: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        name: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        model: String,
+        #[serde(default, skip_serializing_if = "Tally::is_empty")]
+        used: Tally,
+    },
     /// A message that the agent of another session sent, because its user asked for it.
     Told {
         from: String,
@@ -557,6 +573,7 @@ impl Event {
         matches!(
             self,
             Self::Child { .. }
+                | Self::Agent { .. }
                 | Self::User { .. }
                 | Self::Delta { .. }
                 | Self::Answer { .. }

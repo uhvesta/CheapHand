@@ -18,6 +18,7 @@ mod slash;
 mod travel;
 mod tree;
 mod unread;
+pub(crate) mod work;
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -90,6 +91,12 @@ pub enum Effect {
     Inbox,
     /// Something for moving a session to another machine.
     Carry(CarryWish),
+    /// Open the conversation of the sub-agent that this call started.
+    Agent {
+        call: String,
+        /// It was opened from the list of what is at work, which comes back after it.
+        listed: bool,
+    },
 }
 
 /// How the user leaves.
@@ -311,6 +318,8 @@ pub struct Chat {
     after: Vec<Command>,
     /// Its past isn't there yet, before which nothing new can stand.
     catches_up: bool,
+    /// When a session was opened that has one. 0 for a new one.
+    came: u64,
     /// The entries up to this one are of the connection that is gone, and show until the past is
     /// there.
     stands_in: Option<u64>,
@@ -351,6 +360,8 @@ pub struct Chat {
     pub reveal: Option<usize>,
     /// What the help says of this front end's keys.
     pub keys_help: Vec<Item>,
+    /// It is the conversation of a sub-agent, and what is said goes to that alone.
+    pub of_agent: bool,
     /// It has a page for the settings, so that no list of them has to come up.
     pub has_page: bool,
 
@@ -478,6 +489,8 @@ impl Chat {
             },
             after: Vec::new(),
             catches_up: false,
+            came: 0,
+            of_agent: false,
             stands_in: None,
             turn_from: 0,
             cut_off: CutOff::default(),
@@ -1017,6 +1030,9 @@ impl Chat {
         if t.is_empty() {
             return;
         }
+        if self.of_agent && self.not_here(&t) {
+            return;
+        }
         let shell = t.starts_with('!');
         let t = match shell {
             true => self.pastes.plain(&t),
@@ -1135,7 +1151,8 @@ impl Chat {
         if self.unamend() {
             return;
         }
-        if self.busy || self.compacting || self.runs_own() {
+        // A sub-agent works on while its user goes back.
+        if (self.busy || self.compacting || self.runs_own()) && !self.of_agent {
             return self.tell(Command::Abort);
         }
         let typed = !self.draft.is_empty();
@@ -1310,9 +1327,8 @@ impl Chat {
     fn shown_by(&self, usual: Shown, at: usize, turned: bool) -> Shown {
         let e = &self.entries[at];
         let least = match &e.body {
-            // What the user ran is there to be read, and what a sub-agent does to be followed.
+            // What the user ran is there to be read.
             Body::Call(c) if c.tool == "!" => Shown::Some,
-            Body::Call(c) if c.is_agent() && c.state == CallState::Running => Shown::Some,
             _ if usual == Shown::Some => Shown::Some,
             _ => Shown::Line,
         };
@@ -1383,7 +1399,7 @@ impl Chat {
             }
         }
         Brief {
-            verb: "Read",
+            verb: "Read".into(),
             what: files.join(", "),
             note: if files.len() > 1 {
                 plural(files.len(), "file")
@@ -1553,15 +1569,13 @@ impl Chat {
 
     /// How many sub-agents are at work.
     pub fn agents_at_work(&self) -> usize {
-        let running = |s: CallState| s == CallState::Running;
         let below = |c: &Call| {
             let steps = Step::flat(&c.steps);
-            let works = |s: &&(usize, &Step)| s.1.is_agent() && running(s.1.state);
-            steps.iter().filter(works).count()
+            steps.iter().filter(|s| s.1.sub.works).count()
         };
         let calls = self.entries.iter().filter_map(Entry::call);
-        let at_work = calls.filter(|c| c.is_agent() && running(c.state));
-        at_work.map(|c| 1 + below(c)).sum()
+        let agents = calls.filter(|c| c.is_agent());
+        agents.map(|c| usize::from(c.sub.works) + below(c)).sum()
     }
 
     /// Moves the command that runs into the background.

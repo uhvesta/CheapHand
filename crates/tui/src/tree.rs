@@ -642,6 +642,7 @@ impl Planner {
                     self.wish(w, &by);
                 }
                 Effect::Inbox => self.open_inbox(),
+                Effect::Agent { call, .. } => c.go_to_call(&call),
                 Effect::Beside(_)
                 | Effect::Elsewhere { .. }
                 | Effect::Machine(_)

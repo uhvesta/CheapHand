@@ -64,7 +64,7 @@ const BUILTINS: &[Builtin] = &[
     c("delete", "", "delete this session for good"),
     c("rename", "NAME", "name this session"),
     c("export", "[FILE]", "write the conversation to a Markdown file"),
-    c("tasks", "", "commands in the background"),
+    c("tasks", "", "what is at work: agents, commands, tool calls; x stops one, Enter opens it"),
     c("every", "TIME MESSAGE", "send a message again and again, such as /every 10m"),
     c("after", "TIME MESSAGE", "send a message once, later"),
     c("schedules", "", "messages that are sent later"),

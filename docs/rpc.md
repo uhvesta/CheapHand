@@ -184,7 +184,7 @@ Commands all take `session`:
 | `session.abort` | | Stops the turn and every command it runs, but those in the background |
 | `session.shell` | `command`, `share` | Runs a command for the user. With `share` the model gets it and its output with the next message |
 | `session.background` | `call` | Moves the command of this tool call into the background |
-| `session.kill` | `id` | Ends a command in the background |
+| `session.kill` | `id` | Ends one command, in the background or not: `id` is that of the `tasks`, or of its `tool_start`. The turn goes on, and the model hears that its user did that |
 | `session.mode` | `mode` (`chat`, `plan`, `autopilot`) | How it goes about a message |
 | `session.permissions` | `mode` (`ask`, `edits`, `auto`, `all`, `never`) | What runs without asking |
 | `session.yolo` | `on` | The same with `all` or `ask`, for a front end that knows no more than that |
@@ -262,7 +262,8 @@ Each is a notification `event`, whose `params` have `session` and `event`, the n
 | `landed` | `how` (`done`, `blocked`, `limit`, `failed`), `why` | Autopilot stopped going on by itself |
 | `aside` | `question`, `answer` | |
 | `schedules` | `list` of `id`, `text`, `seconds`, `once`, `due` (milliseconds from now) | |
-| `tasks` | `list` of `id`, `command`, `status`, `ms`, `log` (the file its output goes to) | The commands in the background |
+| `agent` | `call`, and as far as it is known `title` (a few words on what it is for), `name` (the named agent that it works as), `model` and `used` (a tally, as in `spent`) | More on the sub-agent that this `tool_start` began. It comes again with every request that it makes, and the latest one holds |
+| `tasks` | `list` of `id`, `call` (the `tool_start` that began it), `command`, `status`, `ms`, `log` (the file its output goes to; empty for a sub-agent) | The commands and sub-agents in the background |
 | `mcp` | `list` of `name`, `status` (`connected`, `failed`, `needs-auth`, `pending`, `disabled`), `error`, `tools`, `off` (the user turned this one off by itself); and `off`, with which all are off | Also comes unasked, when the user turned some on or off elsewhere |
 | `context` | `parts` (each a `name` and `tokens`), `loaded` (the same, for each piece that goes with every request, estimated), `limit`, `compact_at`, `profile` | The profile is the one that the session keeps |
 | `context_edited` | `before`, `after` | The model edited its own context; tokens, estimated |
@@ -302,7 +303,8 @@ All it does comes to the session that handed it off with `agent`, the id of the 
   afterwards it goes on with its conversation, and whoever started it isn't told.
 - `session.report {agent}`: tells whoever started it what the sub-agent said last. With the
   sub-agent's own id as `session`, no `agent` is needed.
-- `session.halt {agent}`: stops it, and those under it.
+- `session.halt {agent}`: stops it, and those under it. Whoever started it goes on, and hears that
+  its user did that.
 
 It can also be opened by its own id, and then the same comes without `agent`. While it works,
 `session.prompt` there is a message at its next step, `session.abort` stops it, and

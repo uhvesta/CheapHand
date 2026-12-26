@@ -51,7 +51,7 @@ use crate::rules::{Ground, Rules};
 use crate::runtime::sees;
 use crate::spending::{Charge, For, Ledger};
 use crate::store::{no_way_in, room_in, session_dir};
-use crate::text::{count, duration, first_line, next_paste};
+use crate::text::{count, duration, first_line, next_paste, one_line};
 use crate::toolset::{Doer, Toolset};
 use crate::transcript::{Item, encode};
 
@@ -227,6 +227,11 @@ pub(crate) struct AgentSpec {
     pub background: bool,
     /// Empty for a sub-agent, `new` for a session of its own, or the id of one that it is for.
     pub session: String,
+    /// A few words on what it is for.
+    pub title: String,
+    /// The model that is asked for, and whether that is its id by now and not what people call it.
+    pub model: String,
+    pub named: bool,
 }
 
 /// A tool call for a second model to look at.
@@ -1247,6 +1252,9 @@ impl Core {
                     kind: args.text("agent").to_owned(),
                     background: args.flag("background"),
                     session,
+                    title: one_line(args.text("title")),
+                    model: args.text("model").trim().to_owned(),
+                    named: false,
                 });
             }
             Doer::Ask => return self.ask_user(call, args, fx),
@@ -1382,7 +1390,7 @@ impl Core {
             Some(p) if !p.meter => format!("[{}]", d.status),
             _ => self.meter(&d.status, d.ms, now),
         };
-        let text = [body, &end]
+        let text = [body, &end, not_again(&d.status).trim_start()]
             .into_iter()
             .filter(|t| !t.is_empty())
             .collect::<Vec<_>>()
@@ -1396,6 +1404,7 @@ impl Core {
     pub fn task_started(&mut self, t: &Started, so_far: &str, now: u64, fx: &mut Fx) {
         let info = TaskInfo {
             id: t.id.clone(),
+            call: t.call.clone(),
             command: t.command.clone(),
             status: "running".to_owned(),
             ms: 0,
@@ -1448,10 +1457,11 @@ impl Core {
             format!("\n```\n{body}\n```")
         };
         let text = format!(
-            "The background command {id}, `{}`, ended: {}, after {}.{last}",
+            "The background command {id}, `{}`, ended: {}, after {}.{}{last}",
             t.command,
             d.status,
-            duration(d.ms)
+            duration(d.ms),
+            not_again(&d.status)
         );
         self.hear(text, now, fx);
     }
@@ -1476,6 +1486,18 @@ impl Core {
         fx.events.push(Event::Tasks {
             list: self.tasks.clone(),
         });
+    }
+}
+
+/// How something ended that the user stopped, while the turn that it is of goes on.
+pub(crate) const BY_USER: &str = "stopped by the user";
+
+/// What the model is told besides, where the user stopped what it had started.
+fn not_again(status: &str) -> &'static str {
+    if status.contains(BY_USER) {
+        " Don't start it again unless they ask for it."
+    } else {
+        ""
     }
 }
 

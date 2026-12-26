@@ -1,10 +1,8 @@
 //! What stands beside the conversation for as long as it is wanted: a second conversation, such as
 //! a side chat, one that works out an intent, or a sub-agent's own.
 
-use cheaphand_protocol::{
-    AgentMode, Command, Event, Happened, IntentState, IntentTo, OpenSession, Permissions,
-};
-use cheaphand_view::{Ask, Chat, Effect as Wish, Side};
+use cheaphand_protocol::{Command, Event, Happened, IntentState, IntentTo};
+use cheaphand_view::{Chat, Effect as Wish, Side, of_agent};
 
 use crate::desk::{Put, Talk};
 
@@ -119,6 +117,7 @@ pub struct Kid {
     /// The call that started it, and the one that started the sub-agent whose call that is.
     pub call: String,
     pub above: Option<String>,
+    /// What it is for: a few words, or its task where there are none.
     pub task: String,
     pub id: u64,
     /// Not there while it is open, since it is the open one then.
@@ -353,26 +352,8 @@ impl Talk {
         let all = b.chat.effects();
         let of = self.kids.iter().find(|k| k.call == *call).map(|k| &k.of);
         let session = of.unwrap_or(&self.chat.session);
-        let ask = |command| {
-            let session = session.clone();
-            Some(Wish::Ask(Ask::Command { session, command }))
-        };
-        let agent = || call.clone();
-        let pass = |w: Wish| match w {
-            Wish::Ask(Ask::Command { command, .. }) => match command {
-                Command::Prompt { text, .. } => ask(Command::Say {
-                    agent: agent(),
-                    text,
-                }),
-                Command::Abort => ask(Command::Halt { agent: agent() }),
-                // The session knows the question by its id, whoever asks it.
-                c @ (Command::Answer { .. } | Command::Reply { .. }) => ask(c),
-                _ => None,
-            },
-            Wish::Ask(_) | Wish::Leave(_) | Wish::Notify(_) | Wish::Beside(_) => None,
-            w => Some(w),
-        };
-        all.into_iter().filter_map(pass).collect()
+        let all = all.into_iter().filter(|w| !matches!(w, Wish::Leave(_)));
+        all.filter_map(|w| of_agent(session, call, w)).collect()
     }
 
     /// Puts what is open away, to go on with it later.
@@ -452,8 +433,18 @@ impl Talk {
                     above: h.agent.clone(),
                     task: args.clone(),
                     id: *id,
-                    chat: Some(Box::new(self.begin(session, call))),
+                    chat: Some(Box::new(self.chat.conversation_of(session, call))),
                 });
+            }
+            e @ Event::Agent { call, title, .. } => {
+                if let Some(k) = self.kids.iter_mut().find(|k| k.call == *call)
+                    && !title.is_empty()
+                {
+                    k.task.clone_from(title);
+                }
+                if let Some(c) = self.kid_chat(call) {
+                    c.is_agent(e);
+                }
             }
             Event::ToolEnd {
                 id: call,
@@ -467,23 +458,5 @@ impl Talk {
             }
             _ => {}
         }
-    }
-
-    fn begin(&self, session: &str, call: &str) -> Chat {
-        let own = format!("{session}/{call}");
-        let mut chat = Chat::new(&self.chat.cwd, "", OpenSession::default());
-        chat.now = self.chat.now;
-        chat.session.clone_from(&own);
-        let ready = Event::Ready {
-            model: self.chat.model.clone(),
-            effort: self.chat.effort.clone(),
-            cwd: self.chat.cwd.clone(),
-            resumed: false,
-            mode: AgentMode::Chat,
-            permissions: Permissions::Ask,
-        };
-        chat.happened(&own, ready.into());
-        chat.happened(&own, Event::Busy.into());
-        chat
     }
 }

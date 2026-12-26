@@ -4,6 +4,7 @@
 mod files;
 mod handed;
 mod jobs;
+mod named;
 mod others;
 mod subs;
 mod writes;
@@ -155,6 +156,12 @@ impl Agent {
 enum Inbox {
     /// What it takes so long about.
     Waits(String),
+    /// The models that there are, for a sub-agent that the session `who` asked for on one of them.
+    Models {
+        who: String,
+        spec: AgentSpec,
+        list: Result<Value, String>,
+    },
     Opened {
         who: String,
         result: Result<Box<Session>, CantOpen>,
@@ -262,6 +269,8 @@ struct Engine {
     waiting_subs: Vec<(String, AgentSpec)>,
     /// The sessions that were let go of, some of which are still being closed.
     parting: HashSet<String>,
+    /// The models that there are, once one of them was asked for by name.
+    known_models: Vec<named::Known>,
     /// What is wanted of other sessions right now.
     errands: Vec<AgentSpec>,
     wants: mpsc::UnboundedSender<Want>,
@@ -670,6 +679,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
             subs: Vec::new(),
             waiting_subs: Vec::new(),
             parting: HashSet::new(),
+            known_models: Vec::new(),
             errands: Vec::new(),
             wants,
             count: 0,
@@ -801,11 +811,13 @@ impl Engine {
             }
         })
         .await;
+        self.tell_of_sub(who);
     }
 
     async fn take(&mut self, m: Inbox) {
         match m {
             Inbox::Waits(text) => self.tell(Event::Note { text }),
+            Inbox::Models { who, spec, list } => self.models_came(&who, spec, list).await,
             Inbox::Opened { who, result } => {
                 let r = result.map(|s| drop(self.sessions.insert(who.clone(), s)));
                 self.with(&who, |c, _, fx| c.opened(r, fx)).await;

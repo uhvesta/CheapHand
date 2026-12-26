@@ -934,6 +934,7 @@ impl App {
                 | Effect::Pull(_)
                 | Effect::PullChanges
                 | Effect::Review(_)
+                | Effect::Agent { .. }
                 | Effect::Pair => {}
                 Effect::Intents(w) => {
                     let by = self.both.front().chat.session.clone();

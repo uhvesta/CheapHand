@@ -350,6 +350,10 @@ impl Screen {
         if !self.chat.entries.get(entry).is_some_and(|e| e.folds()) {
             return;
         }
+        // A sub-agent has a conversation of its own to show.
+        if !self.is_open(entry) && self.chat.open_agent(entry) {
+            return;
+        }
         let (up, fresh) = (self.up, self.fresh);
         let (total, first) = (self.total, self.first_line_of(entry));
         self.chat.fold(entry, self.whole);

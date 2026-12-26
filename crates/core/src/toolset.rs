@@ -213,7 +213,13 @@ fn declare(name: &str, by: &Doer, timeout: u64) -> Tool {
         ),
         (_, Doer::Agent) => (
             prompt::AGENT,
-            json!({"task": text(), "agent": {"type": "string", "description": "a named sub-agent, if one fits"}, "background": {"type": "boolean"}}),
+            json!({
+                "title": {"type": "string", "description": "5 words"},
+                "task": text(),
+                "agent": {"type": "string", "description": "if one fits"},
+                "model": {"type": "string", "description": "if the user named it"},
+                "background": {"type": "boolean"},
+            }),
             &["task"],
         ),
         (_, Doer::Ask) => (

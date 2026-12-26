@@ -21,16 +21,49 @@ pub enum CallState {
     Denied,
 }
 
+/// What is known of a sub-agent, besides its task.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SubAgent {
+    /// What it is for, in a few words.
+    pub title: String,
+    /// The named agent that it is.
+    pub name: String,
+    pub model: String,
+    pub used: Tally,
+    /// The session that it is, which can be gone on with once it is done.
+    pub(crate) child: String,
+    /// It is at work, also where whoever started it goes on meanwhile.
+    pub works: bool,
+    /// Whoever started it didn't wait for it.
+    pub(crate) apart: bool,
+    /// For how many seconds it is at work, where that is known.
+    pub seconds: u64,
+}
+
+impl SubAgent {
+    pub(crate) fn at_work(works: bool) -> Self {
+        Self {
+            works,
+            ..Self::default()
+        }
+    }
+}
+
 /// A tool call of a sub-agent.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Step {
     pub id: String,
     pub tool: String,
     pub args: String,
+    /// The same for a line on it, where that is shorter.
+    pub short: Option<String>,
     pub state: CallState,
     pub output: String,
+    /// When it began, by the clock of the front end. 0 where that isn't known.
+    pub since: u64,
     /// What it did in turn, where this is a call that started another sub-agent.
     pub steps: Vec<Step>,
+    pub sub: SubAgent,
 }
 
 impl Step {
@@ -38,9 +71,13 @@ impl Step {
         self.tool == "agent"
     }
 
+    pub(crate) fn said(&self) -> &str {
+        self.short.as_ref().unwrap_or(&self.args)
+    }
+
     /// What it does, or did, on one line.
     pub fn line(&self) -> String {
-        brief::step(&self.tool, &self.args, self.state)
+        brief::step(self)
     }
 
     /// The step `id` among these, or among those below them.
@@ -84,11 +121,16 @@ pub struct Call {
     pub id: String,
     pub tool: String,
     pub args: String,
+    /// The same for a line on it, where that is shorter.
+    pub short: Option<String>,
     pub state: CallState,
     pub output: String,
     pub ms: u64,
+    /// When it began, by the clock of the front end. 0 where that isn't known.
+    pub since: u64,
     /// What the sub-agent did, where this is the call that started it.
     pub steps: Vec<Step>,
+    pub sub: SubAgent,
     /// The session that this call made or wrote to. It goes its own way, so nothing more is heard
     /// of it here.
     pub session: Option<Made>,
@@ -120,6 +162,10 @@ impl Call {
     /// Whether it is a command that printed one, such as `git diff`.
     pub fn shows_diff(&self) -> bool {
         self.is_shell() && self.state == CallState::Done && self.output.starts_with("diff --git ")
+    }
+
+    pub(crate) fn said(&self) -> &str {
+        self.short.as_ref().unwrap_or(&self.args)
     }
 
     /// The command, or the tool and what it is given.
@@ -190,7 +236,7 @@ pub enum Body {
     User(String),
     Answer(String),
     Thinking(String),
-    Call(Call),
+    Call(Box<Call>),
     Note(String),
     Error(String),
     /// The files a turn changed. The diff is there once it was asked for.

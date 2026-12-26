@@ -227,6 +227,8 @@ pub enum Do {
     },
     /// The next size of the chosen line.
     TurnSize,
+    /// Stops what this line of the list of what is at work is about, or the chosen one.
+    StopOne(Option<usize>),
     Step {
         back: bool,
     },
@@ -917,7 +919,9 @@ impl Desk {
         // One that waits for its user stands still until it has its answer.
         let works = |c: &Chat| {
             let starts = !c.ready && !c.ended && !c.session.is_empty();
-            c.busy && c.questions.is_empty() || starts || c.compacting || c.flashed().is_some()
+            let lists = c.menu.as_ref().is_some_and(|m| m.works) || c.agents_at_work() > 0;
+            let waits = c.compacting || c.flashed().is_some();
+            c.busy && c.questions.is_empty() || starts || lists || waits
         };
         let t = self.in_view();
         works(&t.chat) || t.beside.as_ref().is_some_and(|b| works(&b.chat))
@@ -944,9 +948,9 @@ impl Reducer for Desking {
         }
         let now = self.world.desktop.now();
         for t in &mut d.talks {
-            t.chat.now = now;
+            t.chat.tick(now);
             for b in t.beside.iter_mut().chain(&mut t.kept) {
-                b.chat.now = now;
+                b.chat.tick(now);
             }
         }
         let more = self.act(d, action);
@@ -2094,7 +2098,7 @@ impl Desking {
         let mut machines = Vec::new();
         let mut carries = Vec::new();
         let mut goes = Vec::new();
-        let mut pulls = Vec::new();
+        let (mut pulls, mut handed) = (Vec::new(), Vec::new());
         for t in &mut d.talks {
             for w in t.chat.effects() {
                 match w {
@@ -2116,6 +2120,7 @@ impl Desking {
                     Wish::PullChanges => pulls.push(Action::PullChanges),
                     Wish::Review(id) => pulls.push(Action::Review(id)),
                     Wish::KindPrompt(name) => pulls.push(Action::Kind(Some(name))),
+                    Wish::Agent { call, .. } => handed.push(call),
                     Wish::Pair => pulls.push(Action::Pair(Pairing::Toggle)),
                     Wish::Intents(wish) => pulls.push(Action::Intents(Deed::Wish {
                         session: t.chat.session.clone(),
@@ -2125,6 +2130,7 @@ impl Desking {
                 }
             }
         }
+        pulls.extend(handed.iter().map(|call: &String| d.to_handed(call)));
         for a in pulls {
             out.push(self.act(d, a));
         }
@@ -2418,7 +2424,7 @@ impl Desking {
         let (word, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
         let rest = rest.trim();
         let a = match (word, rest) {
-            ("/agents" | "/subagents" | "/tasks", "") if !d.in_view().kids.is_empty() => {
+            ("/agents" | "/subagents", "") if !d.in_view().kids.is_empty() => {
                 Action::Palette(Some(Purpose::Agents))
             }
             ("/go", "-") => Action::WayBack,
@@ -2554,7 +2560,7 @@ impl Desking {
                 }
                 self.choose(d);
             }
-            Do::Step { .. } | Do::Seek(_) | Do::CloseMenu => at_menu(c, it),
+            Do::Step { .. } | Do::Seek(_) | Do::CloseMenu | Do::StopOne(_) => at_menu(c, it),
             Do::Escape => c.escape(),
             Do::Calm => c.calm(),
             Do::Force => {
@@ -2657,6 +2663,10 @@ fn at_menu(c: &mut Chat, it: Do) {
         Do::SetLevel { at, level } => m.set_level(at, level),
         Do::SetSize { at, size } => m.set_size(at, size),
         Do::PickAt(at) => m.at = at,
+        Do::StopOne(at) => {
+            m.at = at.unwrap_or(m.at);
+            c.stop_chosen();
+        }
         Do::Seek(text) => m.look_for(text),
         Do::CloseMenu | Do::Escape => c.menu = None,
         _ => {}

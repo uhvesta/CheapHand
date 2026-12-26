@@ -172,7 +172,8 @@
 /export
     always: · Wrote the conversation to ~/work/A-name.md.
 /tasks
-    always: · No command runs in the background.
+    new, after two turns, while it asks, while it is summarized, forked, rewound, side, intent, helper: · Nothing is at work. Sub-agents, tool calls and commands in the background show here while they are.
+    while it works: [At work: 1 lines, sleep 60]
 /every 10m look
     always: · Every 10m it is sent, while this session is open: look
 /every look

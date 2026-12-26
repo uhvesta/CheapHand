@@ -431,7 +431,6 @@ fn mark_of(c: &Call) -> &'static str {
     match c.tool.as_str() {
         "!" => "! ",
         "bash" => "$ ",
-        "agent" => "@ ",
         "ask" => "? ",
         "edit" | "write" => "± ",
         _ => "* ",
@@ -492,7 +491,8 @@ fn call(c: &Call, w: usize, shown: Shown) -> Vec<Line> {
     let whole = shown == Shown::All;
     if shown == Shown::Line {
         let b = c.brief();
-        let mark = match b.verb {
+        let mark = match b.verb.as_ref() {
+            _ if c.is_agent() => mark_of(c),
             "" => mark_of(c),
             "Read" | "Reading" => "* ",
             _ => "± ",
@@ -502,6 +502,17 @@ fn call(c: &Call, w: usize, shown: Shown) -> Vec<Line> {
         return marked(mark, look, ls);
     }
     let shell = if c.is_shell() { "sh" } else { "" };
+    let mut top = Vec::new();
+    if c.is_agent() {
+        let b = c.brief();
+        let mut l = Line::of(format!("{} ", b.verb), QUIET);
+        l.add(fit(&b.what, w.saturating_sub(l.width())), TEXT);
+        top.push(l);
+        let facts = c.sub.facts(&c.sub.model, true);
+        if !facts.is_empty() {
+            top.push(Line::of(fit(&facts, w), FAINT));
+        }
+    }
     let mut ls = wrap_code(&plain_command(&c.head()), shell, w, TEXT);
     if !whole && ls.len() > FEW_ARGS + 1 {
         let more = ls.len() - FEW_ARGS;
@@ -509,6 +520,11 @@ fn call(c: &Call, w: usize, shown: Shown) -> Vec<Line> {
         ls.push(Line::of(format!("… {}", plural(more, "more line")), FAINT));
     }
     if c.is_agent() {
+        // Unless it was all said in the line on it.
+        if c.brief().what != c.args.trim() {
+            top.append(&mut ls);
+        }
+        ls = top;
         steps(c, w, whole, &mut ls);
     }
     let (body, status) = c.result();
@@ -616,7 +632,6 @@ fn steps(c: &Call, w: usize, whole: bool, ls: &mut Vec<Line>) {
         let look = Look::of(ink_of(s.state)).bold();
         let mark = match s.tool.as_str() {
             "bash" => "$",
-            "agent" => "@",
             _ => "*",
         };
         let mut l = Line::of(format!("{pad}{mark} "), look);

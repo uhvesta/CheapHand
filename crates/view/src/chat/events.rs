@@ -7,7 +7,8 @@ use cheaphand_text::{count, first_line, plural};
 
 use super::questions::{Asked, Subject};
 use super::{Ask, Chat, Goal, NoticeKind, Shows, Usage};
-use crate::entry::{Body, Call, CallState, Entry, Made, Pill, Step};
+use crate::brief::short;
+use crate::entry::{Body, Call, CallState, Entry, Made, Pill, Step, SubAgent};
 use crate::intent::{Intent, but_draft};
 use crate::menu::{Item, Menu, Pick};
 use crate::show::plain_text;
@@ -15,6 +16,12 @@ use crate::spending::Table;
 
 /// How much output of a running command is kept.
 const MOST_RUNNING: usize = 256 << 10;
+
+/// What the call of a sub-agent that nobody waits for answers with.
+const APART: &str = "at work as ";
+
+/// How long after a session was opened again its past may still come, in milliseconds.
+const PAST: u64 = 1000;
 
 /// Keeps the end of what a running command wrote: all of it comes when it ends.
 fn grow(output: &mut String, text: &str) {
@@ -45,10 +52,12 @@ impl Chat {
             None => {
                 let whole = matches!(h.event, Event::Ready { .. });
                 self.did(h.event);
-                return self.one_more(whole);
+                self.one_more(whole);
+                return self.mind_work();
             }
         }
         self.one_more(false);
+        self.mind_work();
     }
 
     /// Folds what is on the screen into a pill: all but the first `past` messages with what
@@ -180,16 +189,40 @@ impl Chat {
         }
     }
 
-    /// The task of the sub-agent that the call `id` started, or the kind of chat that `@id` is.
+    /// What the sub-agent is for that the call `id` started, or the kind of chat that `@id` is.
     pub fn task_of<'a>(&'a self, id: &'a str) -> Option<&'a str> {
         if is_chat(id) {
             return Some(id);
         }
         let c = self.entries[self.agent_at(id)?].call()?;
-        if c.id == id {
-            Some(&c.args)
+        let (sub, task) = if c.id == id {
+            (&c.sub, &c.args)
         } else {
-            Step::find(&c.steps, id).map(|s| s.args.as_str())
+            Step::find(&c.steps, id).map(|s| (&s.sub, &s.args))?
+        };
+        let titled = !sub.title.is_empty();
+        Some(if titled { &sub.title } else { task })
+    }
+
+    /// Changes what is known of the sub-agent that the call `id` started.
+    pub(super) fn change_sub(&mut self, id: &str, change: impl FnOnce(&mut SubAgent)) {
+        let Some(at) = self.agent_at(id) else { return };
+        let e = &mut self.entries[at];
+        e.rev += 1;
+        let Some(c) = e.call_mut() else { return };
+        if c.id == id {
+            change(&mut c.sub);
+        } else if let Some(s) = Step::find_mut(&mut c.steps, id) {
+            change(&mut s.sub);
+        }
+    }
+
+    /// When something began that is told of now. 0 while the past of the session comes.
+    fn began(&self) -> u64 {
+        if self.came > 0 && self.now < self.came + PAST {
+            0
+        } else {
+            self.now
         }
     }
 
@@ -211,14 +244,21 @@ impl Chat {
                 id: call,
                 tool,
                 args,
-            } => self.change_steps(id, |steps| {
-                steps.push(Step {
+            } => {
+                let s = Step {
+                    short: short(&tool, &args, &self.cwd, &self.home),
+                    since: self.began(),
+                    sub: SubAgent::at_work(tool == "agent"),
                     id: call,
                     tool,
                     args,
                     ..Step::default()
-                });
-            }),
+                };
+                self.change_steps(id, |steps| steps.push(s));
+            }
+            e @ Event::Agent { .. } => self.agent_is(e),
+            Event::Busy => self.change_sub(id, |s| s.works = true),
+            Event::Idle { aborted } => self.agent_rests(id, aborted),
             Event::ToolEnd {
                 id: call,
                 ok,
@@ -226,6 +266,7 @@ impl Chat {
                 ..
             } => self.change_steps(id, |steps| {
                 for s in steps.iter_mut().filter(|s| s.id == call) {
+                    s.sub.works = false;
                     if s.state != CallState::Denied {
                         s.state = if ok {
                             CallState::Done
@@ -412,7 +453,12 @@ impl Chat {
             }
             Event::Sessions | Event::Settings | Event::Intents => {}
             // It shows as a sub-agent.
-            Event::Child { handed: true, .. } => {}
+            Event::Child {
+                call,
+                child,
+                handed: true,
+                ..
+            } => self.change_call(&call, |c| c.sub.child = child),
             Event::Child {
                 call,
                 child: session,
@@ -423,6 +469,7 @@ impl Chat {
                 let new = !self.entries.iter().filter_map(Entry::call).any(is);
                 self.change_call(&call, |c| {
                     c.steps.clear();
+                    c.sub.works = false;
                     c.session = Some(Made {
                         id: session,
                         title,
@@ -489,28 +536,50 @@ impl Chat {
             Event::ToolStart { id, tool, args } => {
                 self.written();
                 if self.call_at(&id).is_none() {
-                    self.add(Body::Call(Call {
+                    self.add(Body::Call(Box::new(Call {
+                        short: short(&tool, &args, &self.cwd, &self.home),
+                        since: self.began(),
+                        sub: SubAgent::at_work(tool == "agent"),
                         id,
                         tool,
                         args,
                         ..Call::default()
-                    }));
+                    })));
                 }
             }
             Event::ToolOutput { id, text } => {
                 self.change_call(&id, |c| grow(&mut c.output, &text));
             }
-            Event::ToolEnd { id, ok, output, ms } => self.change_call(&id, |c| {
-                if c.state != CallState::Denied {
-                    c.state = if ok {
-                        CallState::Done
-                    } else {
-                        CallState::Failed
-                    };
-                    c.output = output;
-                }
-                c.ms = ms;
-            }),
+            e @ Event::Agent { .. } => self.agent_is(e),
+            // It goes on in the background, or did until the session ended.
+            Event::ToolEnd { id, output, .. }
+                if output.starts_with(APART)
+                    && self
+                        .call_at(&id)
+                        .is_some_and(|at| self.entries[at].call().is_some_and(Call::is_agent)) =>
+            {
+                self.change_call(&id, |c| {
+                    c.sub.apart = true;
+                    c.sub.works = false;
+                    c.state = CallState::Done;
+                    "no longer at work".clone_into(&mut c.output);
+                });
+                self.agents_go_on();
+            }
+            Event::ToolEnd { id, ok, output, ms } => {
+                self.change_call(&id, |c| {
+                    c.sub.works = false;
+                    if c.state != CallState::Denied {
+                        c.state = if ok {
+                            CallState::Done
+                        } else {
+                            CallState::Failed
+                        };
+                        c.output = output;
+                    }
+                    c.ms = ms;
+                });
+            }
             Event::Permission {
                 id,
                 call,
@@ -630,7 +699,10 @@ impl Chat {
             Event::Landed { how, why } => self.landed(&how, &why),
             Event::Aside { question, answer } => self.got_aside(question, answer),
             Event::Schedules { list } => self.schedules = list,
-            Event::Tasks { list } => self.tasks = list,
+            Event::Tasks { list } => {
+                self.tasks = list;
+                self.agents_go_on();
+            }
             Event::Mcp { list, off } => {
                 self.servers = list;
                 self.servers_off = off;
@@ -794,6 +866,7 @@ impl Chat {
                 self.written();
                 self.ended = true;
                 self.busy = false;
+                self.nothing_works();
                 let began = std::mem::take(&mut self.ready);
                 self.compacting = false;
                 self.nothing_asked();
@@ -826,6 +899,7 @@ impl Chat {
             if let Some(c) = e.call_mut().filter(|c| c.state == CallState::Running) {
                 c.state = CallState::Failed;
                 "stopped".clone_into(&mut c.output);
+                c.sub.works = false;
                 e.rev += 1;
             }
         }

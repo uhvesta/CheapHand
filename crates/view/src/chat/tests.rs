@@ -10,6 +10,7 @@ mod beside;
 mod carry;
 mod line;
 mod pasted;
+mod work;
 
 const S: &str = "s1";
 

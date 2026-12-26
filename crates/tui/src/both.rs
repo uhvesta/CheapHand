@@ -9,6 +9,7 @@ use ratatui_core::buffer::{Buffer, Cell};
 use ratatui_core::layout::{Position, Rect};
 use serde_json::Value;
 
+use crate::agents::Agents;
 use crate::keys::Act;
 use crate::line::{FAINT, Ground, Ink, Line, Look, QUIET, RULE, TEXT, fit};
 use crate::pair::Beside;
@@ -33,6 +34,8 @@ pub(crate) struct Both {
     /// The one that is open, and the others that were.
     pane: Option<Pane>,
     kept: Vec<Pane>,
+    /// The sub-agents. One that is open comes before the chat.
+    agents: Agents,
     /// The keys go to it.
     at_side: bool,
     /// Where it begins, when both were drawn last.
@@ -52,6 +55,7 @@ impl Both {
             main,
             pane: None,
             kept: Vec::new(),
+            agents: Agents::default(),
             at_side: false,
             split: 0,
             under: 0,
@@ -65,28 +69,54 @@ impl Both {
         self.pane.iter_mut().chain(&mut self.kept)
     }
 
+    /// The session, what is beside it, and the sub-agents.
+    fn screens(&mut self) -> impl Iterator<Item = &mut Screen> {
+        let panes = self.pane.iter_mut().chain(&mut self.kept);
+        [&mut self.main]
+            .into_iter()
+            .chain(panes.map(|p| &mut p.screen))
+            .chain(self.agents.screens())
+    }
+
+    /// Whether something stands beside the session, or in its place.
+    fn has_side(&self) -> bool {
+        self.agents.is_open() || self.pane.is_some()
+    }
+
+    fn side(&mut self) -> Option<&mut Screen> {
+        if self.agents.is_open() {
+            return self.agents.front();
+        }
+        self.pane.as_mut().map(|p| &mut p.screen)
+    }
+
     /// Where the keys go.
     pub fn front(&mut self) -> &mut Screen {
-        match &mut self.pane {
-            Some(p) if self.at_side => &mut p.screen,
-            _ => &mut self.main,
+        if self.at_side && self.has_side() {
+            self.side().expect("it is there")
+        } else {
+            &mut self.main
         }
     }
 
     pub fn is_moving(&self) -> bool {
-        self.pane
-            .as_ref()
-            .is_some_and(|p| p.screen.chat.busy || p.screen.chat.compacting)
+        let lists = |c: &Chat| c.menu.as_ref().is_some_and(|m| m.works) || c.agents_at_work() > 0;
+        self.agents.is_moving()
+            || lists(&self.main.chat)
+            || self.pane.as_ref().is_some_and(|p| {
+                let c = &p.screen.chat;
+                c.busy || c.compacting || lists(c)
+            })
     }
 
     pub fn set_now(&mut self, now: u64) {
-        self.main.chat.now = now;
-        self.panes().for_each(|p| p.screen.chat.now = now);
+        for s in self.screens() {
+            s.chat.tick(now);
+        }
     }
 
     pub fn recolor(&mut self, theme: &Theme) {
-        self.main.theme = *theme;
-        self.panes().for_each(|p| p.screen.theme = *theme);
+        self.screens().for_each(|s| s.theme = *theme);
     }
 
     pub fn happened(&mut self, session: &str, h: Happened) {
@@ -102,6 +132,8 @@ impl Both {
         if session == self.main.chat.session {
             self.tell_intent(&h.event);
         }
+        self.agents
+            .happened(&self.main.chat, self.main.theme, session, &h);
         self.main.chat.happened(session, h);
         self.mind();
     }
@@ -152,6 +184,7 @@ impl Both {
     pub fn renew(&mut self) {
         let talks = self.main.chat.has_talk();
         self.pair.pair.session.clear();
+        self.agents.renew();
         self.main.chat.lost();
         self.main.chat.reconnect();
         for p in self.panes().filter(|p| talks || p.screen.chat.has_talk()) {
@@ -171,6 +204,10 @@ impl Both {
             self.pane = None;
             self.at_side = false;
         }
+        let beside = self.pane.iter().chain(&self.kept);
+        let mut all: Vec<&str> = beside.map(|p| p.screen.chat.session.as_str()).collect();
+        all.push(&self.main.chat.session);
+        self.agents.keep(&all);
     }
 
     /// What is left to do for the program around this, and who wants it.
@@ -193,6 +230,7 @@ impl Both {
                     more = true;
                 }
                 Effect::Pair => self.turn_pair(),
+                Effect::Agent { call, listed } => self.open_agent(&call, listed),
                 e => out.push((None, e)),
             }
         }
@@ -200,9 +238,24 @@ impl Both {
             out.extend(self.main.effects().into_iter().map(|e| (None, e)));
         }
         self.mind_pair(&mut out);
+        for e in self.agents.effects() {
+            match e {
+                Effect::Agent { call, listed } => self.open_agent(&call, listed),
+                e => out.push((None, e)),
+            }
+        }
+        let mut opens = None;
         for p in self.panes() {
             let side = p.side;
-            let own = p.screen.effects().into_iter();
+            let mut own = p.screen.effects();
+            own.retain(|e| match e {
+                Effect::Agent { call, listed } => {
+                    opens = Some((call.clone(), *listed));
+                    false
+                }
+                _ => true,
+            });
+            let own = own.into_iter();
             // What is said there is no news for the desktop.
             let own = own.filter(|e| {
                 matches!(
@@ -212,7 +265,32 @@ impl Both {
             });
             out.extend(own.map(|e| (Some(side), e)));
         }
+        if let Some((call, listed)) = opens {
+            self.open_agent(&call, listed);
+        }
         out
+    }
+
+    /// Opens the conversation of a sub-agent. One that worked before this began is gone to as the
+    /// session that it is, if that is known.
+    fn open_agent(&mut self, call: &str, listed: bool) {
+        if self.agents.show(call, listed) {
+            self.at_side = true;
+        } else if !self.front().chat.open_handed(call) {
+            self.front().chat.go_to_call(call);
+        }
+    }
+
+    /// Goes back from the sub-agent in view to where it was opened from.
+    fn leave_agent(&mut self) {
+        let listed = self.agents.back();
+        if self.agents.is_open() {
+            return;
+        }
+        self.at_side = self.pane.is_some();
+        if let Some(call) = listed {
+            self.front().chat.back_to_work(&call);
+        }
     }
 
     fn turn_pair(&mut self) {
@@ -277,6 +355,7 @@ impl Both {
             c.submit(false);
             c.typed(&had, had.len());
         }
+        self.agents.close();
         self.pane = Some(p);
         self.at_side = true;
     }
@@ -288,20 +367,29 @@ impl Both {
     }
 
     pub fn key(&mut self, k: KeyEvent) -> Act {
-        if let Some(p) = self.pane.as_ref().filter(|_| self.at_side) {
-            let s = &p.screen;
-            let idle = !s.chat.busy && s.chat.menu.is_none() && s.chat.questions.is_empty();
-            if k.code == KeyCode::Esc && idle && s.editor.is_empty() && s.cursor.is_none() {
-                if self.front().close_opened() {
+        if k.code == KeyCode::Esc && self.at_side && self.has_side() {
+            let of_agent = self.agents.is_open();
+            let s = self.front();
+            let c = &s.chat;
+            // A sub-agent works on while nobody looks.
+            let idle = of_agent || !c.busy && c.questions.is_empty();
+            let idle = idle && c.menu.is_none() && !c.amends();
+            let idle = idle && !s.shows_keys && c.opened_paste().is_none();
+            if idle && s.editor.is_empty() && s.cursor.is_none() {
+                if s.close_opened() {
                     return Act::Nothing;
                 }
-                self.close();
+                if of_agent {
+                    self.leave_agent();
+                } else {
+                    self.close();
+                }
                 return Act::Nothing;
             }
         }
         match self.front().key(k) {
             Act::Other => {
-                if self.pane.is_none() {
+                if !self.has_side() {
                     let side = self.kept.last().map_or(Side::Chat, |p| p.side);
                     self.open(&Wanted {
                         side,
@@ -332,8 +420,8 @@ impl Both {
     /// Puts the last answer of the chat into the session's message, where its owner sees it before
     /// it goes.
     fn send_over(&mut self) {
-        let Some(p) = &self.pane else { return };
-        let said = p.screen.chat.entries.iter().rev();
+        let Some(s) = self.side() else { return };
+        let said = s.chat.entries.iter().rev();
         let said = said.filter_map(|e| match &e.body {
             Body::Answer(t) => Some(t.trim()),
             _ => None,
@@ -352,10 +440,10 @@ impl Both {
             m.column -= self.split;
             return self.pair.mouse(m);
         }
-        if self.pane.is_some() && self.split > 0 {
+        if self.has_side() && self.split > 0 {
             self.at_side = m.column >= self.split;
         }
-        if self.at_side && self.pane.is_some() {
+        if self.at_side && self.has_side() {
             m.column = m.column.saturating_sub(self.split);
             m.row = m.row.saturating_sub(1);
         } else {
@@ -369,8 +457,8 @@ impl Both {
         let wide = area.width >= WIDE;
         self.split = 0;
         self.width = area.width;
-        self.paired = wide && self.pane.is_none() && self.pair.pair.open;
-        if self.pane.is_none() && !self.paired {
+        self.paired = wide && !self.has_side() && self.pair.pair.open;
+        if !self.has_side() && !self.paired {
             return self.draw_main(buf, area);
         }
         if !wide {
@@ -379,8 +467,8 @@ impl Both {
                 self.main.chat.shows_question(false);
                 self.draw_side(buf, area)
             } else {
-                if let Some(p) = &mut self.pane {
-                    p.screen.chat.shows_question(false);
+                if let Some(s) = self.side() {
+                    s.chat.shows_question(false);
                 }
                 self.draw_main(buf, area)
             };
@@ -422,6 +510,9 @@ impl Both {
     fn draw_side(&mut self, buf: &mut Buffer, mut area: Rect) -> Option<Position> {
         // Where one covers the other, only this line can say that the session needs its user.
         let waits = self.split == 0 && !self.main.chat.questions.is_empty();
+        if self.agents.is_open() {
+            return self.draw_agent(buf, area, waits);
+        }
         let p = self.pane.as_mut()?;
         let name = p.side.title();
         let about = match p.side {
@@ -449,6 +540,33 @@ impl Both {
         area.y += 1;
         area.height -= 1;
         within(&mut p.screen, buf, area)
+    }
+}
+
+impl Both {
+    /// The sub-agent in view, under a line with what it is for.
+    fn draw_agent(&mut self, buf: &mut Buffer, mut area: Rect, waits: bool) -> Option<Position> {
+        let s = self.agents.front()?;
+        let c = &s.chat;
+        let mut l = Line::of(" Agent", Look::of(Ink::Accent).bold());
+        let mut end = Line::default();
+        // What it asks shows here too.
+        if waits && c.questions.is_empty() {
+            end.add("  The session waits for you", Look::of(Ink::Warn));
+        }
+        if c.busy {
+            end.add("  Ctrl-C stops it", FAINT);
+        } else {
+            end.add("  done, but still listens", QUIET);
+        }
+        end.add("  Esc goes back", FAINT);
+        let room = (area.width as usize).saturating_sub(l.width() + end.width() + 3);
+        l.add(format!("  {}", fit(&c.title, room)), TEXT);
+        l.spans.append(&mut end.spans);
+        put(buf, area, &l, &s.theme);
+        area.y += 1;
+        area.height -= 1;
+        within(s, buf, area)
     }
 }
 
@@ -657,6 +775,74 @@ mod tests {
         b.happened("main", intent.into());
         let both = window(&mut b, 120);
         assert!(both.contains("It isn't pinned any more."), "{both}");
+    }
+
+    #[test]
+    fn a_sub_agent_opens_from_what_is_at_work() {
+        let mut c = Chat::new("/w", "/", OpenSession::default());
+        c.open("");
+        let mut b = Both::new(Screen::new(c, Theme::plain()));
+        serve(&mut b);
+        let start = |id: &str, tool: &str, args: &str| Event::ToolStart {
+            id: id.into(),
+            tool: tool.into(),
+            args: args.into(),
+        };
+        let by = |agent: &str, event: Event| Happened {
+            agent: Some(agent.to_owned()),
+            event,
+        };
+        b.happened("main", Event::Busy.into());
+        b.happened("main", start("a", "agent", "Play the game").into());
+        let task = Event::User {
+            text: "Play the game".into(),
+        };
+        b.happened("main", by("a", task));
+        b.happened("main", by("a", start("s", "bash", "make play")));
+        write(&mut b, "/tasks");
+        assert!(window(&mut b, 70).contains("At work") && b.is_moving());
+        press(&mut b, KeyCode::Enter, KeyModifiers::NONE);
+        b.effects();
+        let seen = window(&mut b, 70);
+        assert!(
+            seen.starts_with(" Agent  ") && seen.contains("$ make play"),
+            "{seen}"
+        );
+        // What is said goes to it alone, and Escape leaves it at work.
+        write(&mut b, "try the door");
+        let mut asks = Vec::new();
+        for (who, e) in b.effects() {
+            if let Effect::Ask(a) = e {
+                assert!(who.is_none());
+                asks.push(a.request());
+            }
+        }
+        let says = json!({"session": "main", "agent": "a", "text": "try the door"});
+        assert_eq!(asks, [("session.say".to_owned(), says)]);
+        // The list is there again, and x stops one.
+        press(&mut b, KeyCode::Esc, KeyModifiers::NONE);
+        assert!(window(&mut b, 70).contains("At work"));
+        press(&mut b, KeyCode::Char('x'), KeyModifiers::NONE);
+        let halts = b
+            .effects()
+            .into_iter()
+            .any(|(_, e)| matches!(e, Effect::Ask(a) if a.request().0 == "session.halt"));
+        assert!(halts);
+        let end = Event::ToolEnd {
+            id: "a".into(),
+            ok: false,
+            output: "stopped by the user".into(),
+            ms: 1,
+        };
+        b.happened("main", end.into());
+        assert!(window(&mut b, 70).contains("stopped by you"));
+        press(&mut b, KeyCode::Esc, KeyModifiers::NONE);
+        // Of one that was at work before this began there is only the call to see.
+        b.happened("main", start("b", "agent", "Read").into());
+        b.main.chat.command("tasks");
+        press(&mut b, KeyCode::Enter, KeyModifiers::NONE);
+        b.effects();
+        assert!(!b.has_side());
     }
 
     #[test]
