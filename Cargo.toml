@@ -39,7 +39,7 @@ ratatui-core = "0.1"
 ratatui-crossterm = "0.1"
 rustix = { version = "1", features = ["fs", "process", "pty", "stdio", "system", "termios"] }
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = { version = "1.0.154", features = ["preserve_order"] }
+serde_json = { version = "1.0.154", features = ["preserve_order", "raw_value"] }
 serde_yaml_ng = "0.10"
 tca-rust = { git = "https://github.com/uhvesta/tca-rs", rev = "555fa8622ec806aab4c21433f4c9c5165e3b1dc9" }
 tempfile = "3"

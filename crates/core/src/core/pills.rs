@@ -4,9 +4,13 @@
 //! What was there is kept twice in the session's folder: `pills/ID.json` has the runtime's own
 //! records, from which it is put back exactly, and `pills/ID.md` is for reading, by the model too.
 
+use std::borrow::Cow;
 use std::path::PathBuf;
 
 use cheaphand_protocol::{Checkpoint, Event, Point, Tally};
+use serde::de::{IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer};
+use serde_json::value::RawValue;
 use serde_json::{Value, json};
 
 use super::swap::{Moving, Stage, items_of};
@@ -143,18 +147,109 @@ impl Moving {
     }
 }
 
-/// What the file of a pill holds.
+/// What is to go in the place of a pill.
 struct Kept {
+    before: u64,
+    events: Vec<Value>,
+    lone: Vec<Checkpoint>,
+}
+
+/// What the file of a pill says, with no more of the conversation in it than who said what. That can
+/// be thousands of records, so their words are those of the file's own text.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Told<'a> {
     label: String,
     before: u64,
     after: u64,
-    events: Vec<Value>,
+    #[serde(borrow)]
+    events: Vec<Record<'a>>,
     /// The number of its checkpoint, which older files don't have.
     n: u64,
     /// Summaries of the runtime's own that were in what it holds.
     lone: Vec<Checkpoint>,
     /// What its summary took.
     used: Tally,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Record<'a> {
+    #[serde(borrow, rename = "type")]
+    kind: Words<'a>,
+    #[serde(borrow)]
+    id: Words<'a>,
+    #[serde(borrow)]
+    data: Said<'a>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Said<'a> {
+    #[serde(borrow)]
+    content: Words<'a>,
+}
+
+impl Record<'_> {
+    fn holds(&self) -> Option<&str> {
+        pill_of(&self.kind.0, &self.data.content.0)
+    }
+}
+
+/// A text, and none where something else stands.
+#[derive(Default)]
+struct Words<'a>(Cow<'a, str>);
+
+impl<'de: 'a, 'a> Deserialize<'de> for Words<'a> {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Any;
+        impl<'de> Visitor<'de> for Any {
+            type Value = Words<'de>;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a text")
+            }
+
+            fn visit_borrowed_str<E>(self, v: &'de str) -> Result<Self::Value, E> {
+                Ok(Words(v.into()))
+            }
+
+            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(Words(v.to_owned().into()))
+            }
+
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(Words::default())
+            }
+
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(Words::default())
+            }
+
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(Words::default())
+            }
+
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(Words::default())
+            }
+
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(Words::default())
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut a: A) -> Result<Self::Value, A::Error> {
+                while a.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(Words::default())
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut a: A) -> Result<Self::Value, A::Error> {
+                while a.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(Words::default())
+            }
+        }
+        d.deserialize_any(Any)
+    }
 }
 
 const MARK: &str = "{{compacted:";
@@ -171,11 +266,18 @@ pub(super) fn pill_in(message: &str) -> Option<(&str, &str)> {
 }
 
 fn is_message(e: &Value) -> bool {
-    let text = said(e.at("data").text("content"));
+    message_in(e.text("type"), e.at("data").text("content")).is_some()
+}
+
+/// What the user said, if the record is a message of theirs.
+fn message_in(kind: &str, content: &str) -> Option<String> {
+    if kind != "user.message" {
+        return None;
+    }
+    let text = said(content);
     // What another session said isn't the user's.
-    e.text("type") == "user.message"
-        && !text.is_empty()
-        && crate::between::read_from_other(&text).is_none()
+    let theirs = !text.is_empty() && crate::between::read_from_other(&text).is_none();
+    theirs.then_some(text)
 }
 
 pub(super) fn conversation(r: &Value) -> Vec<Value> {
@@ -443,7 +545,7 @@ impl Core {
         if id.is_empty() {
             return fx.note("Nothing is compacted here.");
         }
-        if self.kept(&id).is_none() {
+        if self.file_of(&id).as_deref().and_then(told).is_none() {
             return fx.note("What this pill holds can't be read any more.");
         }
         self.compacting = true;
@@ -454,19 +556,18 @@ impl Core {
         );
     }
 
-    fn kept(&self, id: &str) -> Option<Kept> {
+    fn file_of(&self, id: &str) -> Option<String> {
         let known = id.len() == 6 && id.bytes().all(|b| b.is_ascii_hexdigit());
         let path = self.pill_path(&format!("{id}.json"));
-        let text = known.then(|| std::fs::read_to_string(path).ok())??;
-        let v: Value = serde_json::from_str(&text).ok()?;
+        known.then(|| std::fs::read_to_string(path).ok())?
+    }
+
+    fn kept(&self, id: &str) -> Option<Kept> {
+        let mut v: Value = serde_json::from_str(&self.file_of(id)?).ok()?;
         Some(Kept {
-            label: v.text("label").to_owned(),
             before: v.num("before"),
-            after: v.num("after"),
-            events: v.list("events").to_vec(),
-            n: v.num("n"),
-            lone: serde_json::from_value(v.at("lone").clone()).unwrap_or_default(),
-            used: serde_json::from_value(v.at("used").clone()).unwrap_or_default(),
+            events: list_out_of(&mut v, "events"),
+            lone: serde_json::from_value(v["lone"].take()).unwrap_or_default(),
         })
     }
 
@@ -490,9 +591,12 @@ impl Core {
         let Some((id, text)) = pill_in(message) else {
             return;
         };
-        let Some(kept) = self.kept(id) else { return };
-        for e in kept.events.iter().filter(|e| holds(e).is_some()) {
-            self.checkpoints_in(e.at("data").text("content"), out);
+        let file = self.file_of(id);
+        let Some(kept) = file.as_deref().and_then(told) else {
+            return;
+        };
+        for e in kept.events.iter().filter(|e| e.holds().is_some()) {
+            self.checkpoints_in(&e.data.content.0, out);
         }
         out.extend(kept.lone);
         out.push(Checkpoint {
@@ -545,7 +649,7 @@ impl Core {
         self.placed = vec![
             Event::PillRead {
                 id: id.to_owned(),
-                events: self.events_of(&kept.events),
+                events: self.events_of(kept.events.iter().map(Cow::Borrowed)),
             },
             Event::PillGone { id: id.to_owned() },
         ];
@@ -559,18 +663,30 @@ impl Core {
 
     /// Shows what a pill holds.
     pub(super) fn read_pill(&mut self, id: &str, fx: &mut Fx) {
-        let Some(kept) = self.kept(id) else {
+        // One after the other, since all of it as values takes many times the room.
+        #[derive(Deserialize)]
+        struct Whole<'a> {
+            #[serde(borrow)]
+            events: Vec<&'a RawValue>,
+        }
+        let file = self.file_of(id);
+        let whole = file.as_deref().and_then(|f| serde_json::from_str(f).ok());
+        let Some(Whole { events }) = whole else {
             return fx.note("What this pill holds can't be read any more.");
         };
+        let events = events.iter().map(|e| {
+            let v: Value = serde_json::from_str(e.get()).unwrap_or_default();
+            Cow::Owned(v)
+        });
         fx.events.push(Event::PillRead {
             id: id.to_owned(),
-            events: self.events_of(&kept.events),
+            events: self.events_of(events),
         });
     }
 
-    fn events_of(&self, events: &[Value]) -> Vec<Event> {
+    fn events_of<'a>(&self, events: impl Iterator<Item = Cow<'a, Value>>) -> Vec<Event> {
         let mut then = Fx::default();
-        let mut turn = "";
+        let mut turn = String::new();
         let changed = |turn: &str| {
             let files = self.known_files.get(turn).filter(|f| !f.is_empty())?;
             Some(Event::Changed {
@@ -578,17 +694,18 @@ impl Core {
                 files: files.clone(),
             })
         };
-        let mut said = None;
+        let mut said: Option<String> = None;
         for e in events {
+            let e = &*e;
             if e.text("type") == "user.message" {
-                let before = said.replace(e.text("id"));
+                let before = said.replace(e.text("id").to_owned());
                 then.events
                     .extend(before.iter().flat_map(|b| self.own_events(b)));
                 if self.known_files.contains_key(e.text("id")) {
                     then.events
                         .extend(said.iter().flat_map(|b| self.own_events(b)));
-                    then.events.extend(changed(turn));
-                    turn = e.text("id");
+                    then.events.extend(changed(&turn));
+                    e.text("id").clone_into(&mut turn);
                 }
             }
             match self.pill_event(e) {
@@ -602,14 +719,15 @@ impl Core {
                 }
             }
         }
-        then.events.extend(changed(turn));
+        then.events.extend(changed(&turn));
         then.events
     }
 
     /// The pill that a message of an earlier conversation is.
     pub(super) fn pill_event(&self, e: &Value) -> Option<Event> {
         let id = holds(e)?;
-        let kept = self.kept(id)?;
+        let file = self.file_of(id)?;
+        let kept = told(&file)?;
         let message = e.at("data").text("content");
         let (_, text) = pill_in(message)?;
         let n = match kept.n {
@@ -696,13 +814,19 @@ impl Core {
     }
 
     fn points_in(&self, id: &str, out: &mut Vec<Point>) {
-        for e in self.kept(id).iter().flat_map(|k| &k.events) {
-            if let Some(inner) = holds(e) {
+        let file = self.file_of(id);
+        for e in file
+            .as_deref()
+            .and_then(told)
+            .iter()
+            .flat_map(|k| &k.events)
+        {
+            if let Some(inner) = e.holds() {
                 self.points_in(inner, out);
-            } else if is_message(e) {
+            } else if let Some(text) = message_in(&e.kind.0, &e.data.content.0) {
                 out.push(Point {
-                    id: e.text("id").to_owned(),
-                    text: said(e.at("data").text("content")),
+                    id: e.id.0.clone().into_owned(),
+                    text,
                     files: Vec::new(),
                 });
             }
@@ -729,14 +853,14 @@ impl Core {
     /// cut off while another context went in.
     pub(super) fn begins_with(&self) -> Option<Moving> {
         let text = std::fs::read_to_string(self.pill_path(START)).ok()?;
-        let v: Value = serde_json::from_str(&text).ok()?;
-        let all = v
-            .as_array()
-            .map_or(v.list("events"), Vec::as_slice)
-            .to_vec();
-        (!all.is_empty()).then(|| Moving {
+        let mut v: Value = serde_json::from_str(&text).ok()?;
+        let (all, was) = match v {
+            Value::Array(all) => (all, Vec::new()),
+            _ => (list_out_of(&mut v, "events"), list_out_of(&mut v, "was")),
+        };
+        (!all.is_empty()).then_some(Moving {
             all,
-            was: v.list("was").to_vec(),
+            was,
             context: 0,
             back: false,
         })
@@ -756,10 +880,23 @@ pub(crate) const START: &str = "start.json";
 
 /// The id of the pill that a record is.
 fn holds(e: &Value) -> Option<&str> {
-    if e.text("type") != "user.message" {
-        return None;
+    pill_of(e.text("type"), e.at("data").text("content"))
+}
+
+fn pill_of<'a>(kind: &str, content: &'a str) -> Option<&'a str> {
+    (kind == "user.message").then(|| pill_in(content).map(|p| p.0))?
+}
+
+fn told(file: &str) -> Option<Told<'_>> {
+    serde_json::from_str(file).ok()
+}
+
+/// The list under `key`, which can be long, without a copy of it.
+fn list_out_of(v: &mut Value, key: &str) -> Vec<Value> {
+    match v.get_mut(key).map(Value::take) {
+        Some(Value::Array(all)) => all,
+        _ => Vec::new(),
     }
-    pill_in(e.at("data").text("content")).map(|p| p.0)
 }
 
 /// CRC-32, which is enough to tell the pills of a session apart.
@@ -772,4 +909,31 @@ fn crc(bytes: &[u8]) -> u32 {
         }
     }
     !c
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pill_is_read_with_odd_records_in_it() {
+        let file = json!({"label": "l", "before": 9, "after": 2, "n": 3, "events": [
+            {"type": "user.message", "id": "a", "data": {"content": "say \"hi\"\nnow", "attachments": []}},
+            {"type": "tool.execution_complete", "id": "b", "data": {"content": [{"a": [1, null]}], "ok": true}},
+            {"type": "assistant.message", "id": 7, "data": {"content": null, "n": -1.5}},
+            {"type": "user.message", "data": {"content": "{{compacted:0a1b2c|x}}\n\nthe rest"}},
+            {},
+        ]});
+        let file = file.to_string();
+        let t = told(&file).unwrap();
+        let seen = |r: &Record| (r.id.0.to_string(), r.data.content.0.to_string());
+        assert_eq!((t.label.as_str(), t.before, t.after, t.n), ("l", 9, 2, 3));
+        assert_eq!(seen(&t.events[0]), ("a".into(), "say \"hi\"\nnow".into()));
+        assert_eq!(seen(&t.events[1]), ("b".into(), String::new()));
+        assert_eq!(seen(&t.events[2]), (String::new(), String::new()));
+        assert_eq!(t.events[3].holds(), Some("0a1b2c"));
+        // Only a text with marks in it has to be written anew.
+        assert!(matches!(t.events[1].id.0, Cow::Borrowed(_)));
+        assert!(told("{").is_none());
+    }
 }
