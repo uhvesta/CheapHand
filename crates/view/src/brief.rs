@@ -1,16 +1,20 @@
 //! A tool call in one line: what it did, and how it ended.
 
-use cheaphand_text::first_line;
+use std::borrow::Cow;
+
+use cheaphand_text::{count, duration, first_line, plural};
+use serde_json::Value;
 
 use crate::code::lang_of;
-use crate::entry::{Call, CallState};
+use crate::entry::{Call, CallState, Step, SubAgent};
 use crate::show::{clean, lines_of, plain_command};
 
 /// What fits on the line of a call that is folded.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Brief {
-    /// `Read`, `Edited` or `Wrote`; empty for a command, which speaks for itself.
-    pub verb: &'static str,
+    /// `Read`, `Edited` or `Wrote`, or whose work it is; empty for a command, which speaks for
+    /// itself.
+    pub verb: Cow<'static, str>,
     /// The files, the command or the tool and what it is given, on one line.
     pub what: String,
     /// Lines of a file that came and went, where that is known.
@@ -56,7 +60,8 @@ impl Call {
                     (CallState::Asking, false) => "Write to",
                     (_, true) => "Made the session",
                     (_, false) => "Wrote to",
-                },
+                }
+                .into(),
                 what: first_line(&m.title, LONG),
                 ..Brief::default()
             };
@@ -67,20 +72,33 @@ impl Call {
                     "Updated"
                 } else {
                     "Sent for review"
-                },
+                }
+                .into(),
                 what: first_line(&title, LONG),
                 change: Some(change),
                 ..Brief::default()
             };
         }
-        let named = named(&self.tool, &self.args, self.state);
+        if self.is_agent() {
+            return Brief {
+                verb: self.sub.says().into(),
+                what: self.sub.title_or(self.said()),
+                change: None,
+                note: match self.doing() {
+                    Some(now) => now,
+                    None => self.ending(true),
+                },
+            };
+        }
+        let named = named(&self.tool, self.said(), self.state);
         let change = self.is_diff().then(|| changed_lines(&self.output));
         let (verb, what) = match named {
             Some((d, files)) => (d.verb(self.state), files),
-            None => ("", self.head()),
+            None if self.is_shell() => ("", self.said().to_owned()),
+            None => ("", with_tool(&self.tool, self.said())),
         };
         Brief {
-            verb,
+            verb: verb.into(),
             what: first_line(&plain_command(&what), LONG),
             change,
             note: self.ending(!verb.is_empty()),
@@ -90,7 +108,7 @@ impl Call {
     /// The language of what it shows: of the file that it read, or changed. Empty where that isn't
     /// one file, or its name says nothing.
     pub fn lang(&self) -> String {
-        let Some((_, files)) = named(&self.tool, &self.args, self.state) else {
+        let Some((_, files)) = named(&self.tool, self.said(), self.state) else {
             return String::new();
         };
         let mut all = files.split(", ").filter(|f| !f.starts_with("lines "));
@@ -122,7 +140,7 @@ impl Call {
     pub(crate) fn only_read(&self) -> bool {
         self.state == CallState::Done
             && matches!(
-                named(&self.tool, &self.args, self.state),
+                named(&self.tool, self.said(), self.state),
                 Some((Deed::Read, _))
             )
     }
@@ -151,7 +169,7 @@ impl Call {
                 let why = reason(body);
                 with(why.strip_prefix(&own).unwrap_or(&why).to_owned())
             }
-            CallState::Done if said || self.is_agent() => status,
+            CallState::Done if said => status,
             CallState::Done => {
                 let body = clean(body.trim());
                 match body.lines().count() {
@@ -184,12 +202,160 @@ fn title_in(command: &str) -> Option<String> {
 }
 
 /// What a step of a sub-agent did, in the same words.
-pub(crate) fn step(tool: &str, args: &str, state: CallState) -> String {
-    match named(tool, args, state) {
-        Some((d, files)) => format!("{} {files}", d.verb(state)),
-        None if matches!(tool, "bash" | "agent") => args.to_owned(),
-        None => format!("{tool} {args}"),
+pub(crate) fn step(s: &Step) -> String {
+    if s.is_agent() {
+        return format!("{} {}", s.sub.says(), s.sub.title_or(s.said()));
     }
+    match named(&s.tool, s.said(), s.state) {
+        Some((d, files)) => format!("{} {files}", d.verb(s.state)),
+        None if s.tool == "bash" => s.said().to_owned(),
+        None => with_tool(&s.tool, s.said()),
+    }
+}
+
+fn with_tool(tool: &str, args: &str) -> String {
+    match args.trim_end() {
+        "" => tool.to_owned(),
+        // The question says that it is one.
+        args if tool == "ask" => args.to_owned(),
+        args => format!("{tool} {args}"),
+    }
+}
+
+impl SubAgent {
+    /// Whose work it is.
+    pub fn says(&self) -> String {
+        if self.name.is_empty() {
+            "Agent:".to_owned()
+        } else {
+            format!("Agent ({}):", self.name)
+        }
+    }
+
+    /// What it is for, in a line. `task` is what it was given.
+    pub fn title_or(&self, task: &str) -> String {
+        if self.title.is_empty() {
+            first_line(&plain_command(task), LONG)
+        } else {
+            self.title.clone()
+        }
+    }
+
+    /// The model that it works with, and what that took so far where that is told.
+    pub fn facts(&self, model: &str, tells: bool) -> String {
+        let took = match self.used.credits().filter(|_| tells) {
+            Some(n) if n > 0 => format!("{} credits", crate::spending::cost(n)),
+            _ if self.used.input + self.used.output > 0 => {
+                format!("{} tokens", count(self.used.input + self.used.output))
+            }
+            _ => String::new(),
+        };
+        let parts = [model, &took];
+        let parts = parts.into_iter().filter(|p| !p.is_empty());
+        parts.collect::<Vec<_>>().join(" \u{b7} ")
+    }
+}
+
+impl Call {
+    /// What a sub-agent does right now. `None` once it is done.
+    pub fn doing(&self) -> Option<String> {
+        let now = self.sub.works.then(|| doing(&self.steps, self.state))?;
+        Some(match self.sub.seconds {
+            0 => now,
+            s => format!("{} · {now}", so_long(s)),
+        })
+    }
+}
+
+/// So many seconds, without parts of one.
+pub(crate) fn so_long(seconds: u64) -> String {
+    duration(seconds * 1000).replace(".0s", "s")
+}
+
+pub(crate) fn doing(steps: &[Step], state: CallState) -> String {
+    let runs = |s: &&Step| s.state == CallState::Running || s.sub.works;
+    let all = Step::flat(steps);
+    let asks = all.iter().any(|s| s.1.state == CallState::Asking);
+    match steps.iter().rev().find(runs) {
+        _ if asks || state == CallState::Asking => "waits for your answer".to_owned(),
+        Some(s) => first_line(&plain_command(&s.line()), LONG),
+        None if steps.is_empty() => "starts".to_owned(),
+        None => format!("thinks, after {}", plural(steps.len(), "step")),
+    }
+}
+
+/// What is told first of what a tool was given, where the tool is none that is known here.
+const TELLING: [&str; 16] = [
+    "title",
+    "task",
+    "query",
+    "question",
+    "pattern",
+    "name",
+    "path",
+    "file",
+    "file_path",
+    "url",
+    "command",
+    "prompt",
+    "text",
+    "message",
+    "description",
+    "id",
+];
+
+/// What a tool was given, for a line on it: paths as seen from the folder `cwd`, and in place of
+/// JSON what says most. `None` where that is no other than `args`.
+pub(crate) fn short(tool: &str, args: &str, cwd: &str, home: &str) -> Option<String> {
+    const FEW: usize = 2;
+    let near = |t: &str| {
+        let mut t = t.to_owned();
+        for (from, to) in [(cwd, ""), (home, "~/")] {
+            if from.len() > 1 {
+                let from = format!("{}/", from.trim_end_matches('/'));
+                if to.is_empty() || !matches!(tool, "bash" | "!") {
+                    t = t.replace(&from, to);
+                }
+            }
+        }
+        t
+    };
+    let is_here = |t: &str| !cwd.is_empty() && t.trim_end_matches('/') == cwd;
+    let out = match tool {
+        "ask" => return None,
+        // It is told where it is, which its user knows.
+        "agent" => match args.strip_prefix(&format!("In {cwd}, ")) {
+            Some(rest) if !cwd.is_empty() => near(rest),
+            _ => near(args),
+        },
+        "bash" | "!" => {
+            let rest = args.trim_start().strip_prefix("cd ").and_then(|r| {
+                let (to, rest) = r.split_once("&&")?;
+                is_here(to.trim().trim_matches(['"', '\''])).then(|| rest.trim_start())
+            });
+            near(rest.unwrap_or(args))
+        }
+        _ => match serde_json::from_str::<Value>(args) {
+            Ok(Value::Object(all)) => {
+                let text = |v: &Value| {
+                    let t = v.as_str().filter(|t| !t.trim().is_empty() && !is_here(t))?;
+                    Some(first_line(&near(t), 200))
+                };
+                let told = TELLING.iter().filter_map(|k| text(all.get(*k)?));
+                let mut told: Vec<_> = told.take(FEW).collect();
+                if told.is_empty() {
+                    let others = all.iter().filter_map(|(k, v)| match v {
+                        Value::Number(n) => Some(format!("{k} {n}")),
+                        v => text(v),
+                    });
+                    told = others.take(FEW).collect();
+                }
+                told.join(", ")
+            }
+            _ => near(args),
+        },
+    };
+    (out != args).then_some(out)
 }
 
 /// The last line, where a check or a build says there how it went.
@@ -522,8 +688,76 @@ fn here_document(command: &str) -> Option<(Deed, String)> {
 mod tests {
     use super::*;
 
+    fn did(tool: &str, args: &str, state: CallState) -> String {
+        step(&Step {
+            tool: tool.into(),
+            args: args.into(),
+            short: short(tool, args, "/w/shop", "/home/me"),
+            state,
+            ..Step::default()
+        })
+    }
+
     fn of(command: &str) -> String {
-        step("bash", command, CallState::Done)
+        did("bash", command, CallState::Done)
+    }
+
+    #[test]
+    fn a_line_says_what_matters_and_no_more() {
+        let runs = |tool: &str, args: &str| did(tool, args, CallState::Running);
+        for (tool, args, line) in [
+            (
+                "bash",
+                "cd /w/shop && cargo test -p /w/shop/api",
+                "cargo test -p api",
+            ),
+            ("bash", "cd /w/other && ls", "cd /w/other && ls"),
+            ("read", "/w/shop/src/a.rs", "Reading src/a.rs"),
+            ("read", "/home/me/notes.md", "Reading ~/notes.md"),
+            (
+                "pair-start",
+                r#"{"cwd":"/w/shop","wait":true}"#,
+                "pair-start",
+            ),
+            (
+                "issues",
+                r#"{"cwd":"/w/shop","limit":5,"query":"is it\nopen"}"#,
+                "issues is it …",
+            ),
+            ("issue", r#"{"number":12,"draft":false}"#, "issue number 12"),
+            ("fetch", "", "fetch"),
+        ] {
+            assert_eq!(runs(tool, args), line);
+        }
+    }
+
+    #[test]
+    fn a_sub_agent_is_called_one() {
+        let mut c = Call {
+            tool: "agent".into(),
+            args: "Look at every file\nand say what is odd".into(),
+            sub: SubAgent::at_work(true),
+            ..Call::default()
+        };
+        let line = |c: &Call| {
+            let b = c.brief();
+            format!("{} {} | {}", b.verb, b.what, b.note)
+        };
+        assert_eq!(line(&c), "Agent: Look at every file … | starts");
+        c.sub.name = "rewind".into();
+        c.sub.title = "Find what is odd".into();
+        c.steps.push(Step {
+            tool: "bash".into(),
+            args: "cargo test".into(),
+            ..Step::default()
+        });
+        assert_eq!(line(&c), "Agent (rewind): Find what is odd | cargo test");
+        c.steps[0].state = CallState::Done;
+        assert!(line(&c).ends_with("| thinks, after 1 step"));
+        c.sub.works = false;
+        c.state = CallState::Done;
+        c.output = "All is well.\nagent done, 1 command".into();
+        assert!(line(&c).ends_with("| agent done, 1 command"));
     }
 
     #[test]
@@ -611,10 +845,10 @@ mod tests {
     #[test]
     fn a_command_is_named_only_when_it_went_well() {
         for s in [CallState::Asking, CallState::Running, CallState::Failed] {
-            assert_eq!(step("bash", "cat a.rs", s), "cat a.rs");
+            assert_eq!(did("bash", "cat a.rs", s), "cat a.rs");
         }
-        assert_eq!(step("read", "a.rs", CallState::Running), "Reading a.rs");
-        assert_eq!(step("edit", "a.rs", CallState::Denied), "Edit a.rs");
+        assert_eq!(did("read", "a.rs", CallState::Running), "Reading a.rs");
+        assert_eq!(did("edit", "a.rs", CallState::Denied), "Edit a.rs");
     }
 
     fn call(tool: &str, state: CallState, output: &str, ms: u64) -> Brief {
@@ -640,7 +874,7 @@ mod tests {
                 ..Call::default()
             }
             .brief();
-            (b.verb, b.what, b.change)
+            (b.verb.into_owned(), b.what, b.change)
         };
         let said =
             "Sent to the user for review: 2 files, +14 \u{2212}3 against main.\nexit 0; 0.1s";
@@ -658,7 +892,7 @@ mod tests {
             } else {
                 "Sent for review"
             };
-            let want = (verb, title.to_owned(), Some((14, 3)));
+            let want = (verb.to_owned(), title.to_owned(), Some((14, 3)));
             assert_eq!(of(args, said), want);
         }
         assert_eq!(of("cheaphand review", "Nothing is changed").0, "");
@@ -702,6 +936,6 @@ mod tests {
             assert_eq!(call(tool, state, output, ms).note, note, "{tool} {output}");
         }
         let edit = call("edit", Done, "@@ -1,2 +1,1 @@\n-a\n-b\n+c\n d\n", 1);
-        assert_eq!((edit.verb, edit.change), ("Edited", Some((1, 2))));
+        assert_eq!((edit.verb.as_ref(), edit.change), ("Edited", Some((1, 2))));
     }
 }

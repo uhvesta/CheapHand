@@ -555,6 +555,67 @@ async fn a_sub_agent_in_the_background_tells_when_it_is_done() {
     assert!(w.model.last("user", None).contains("found it"));
 }
 
+/// A command that the turn waits for is ended by its call, and the turn goes on.
+#[tokio::test]
+async fn one_command_is_stopped() {
+    let w = world!(Script::new([bash("sleep 9; touch late"), says("Fine.")]));
+    let mut s = w.open().await;
+    s.say("wait");
+    let is = |e: &Event| matches!(e, Event::ToolStart { .. });
+    let Event::ToolStart { id, .. } = s.until(is).await.event else {
+        unreachable!()
+    };
+    // Until it runs.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    s.tell(Command::Kill { id });
+    s.idle().await;
+    let last = w.model.last("tool", None);
+    assert!(
+        last.contains("stopped by the user") && last.contains("Don't start it again"),
+        "{last}"
+    );
+    assert!(!w.path("work/late").exists());
+}
+
+/// A model is found by what people call it, and what is told of the sub-agent says it.
+#[tokio::test]
+async fn a_sub_agent_works_on_the_model_that_was_named() {
+    let agent = |model: &str| {
+        let args = json!({"title": "Play the game", "task": "play it", "model": model});
+        call("agent", args)
+    };
+    let mut w = world!(
+        Script::new([agent("tiny flash 2"), says("ok"), agent("huge"), says("so")])
+            .when("You are a sub-agent", [says("It was fun.").tokens(70)])
+    );
+    let provider = json!({"type": "openai", "base_url": w.model.url, "wire_api": "completions",
+        "api_key_env": "SCRIPTED_KEY", "models": ["scripted", "tiny-2-flash", "tiny-2-flash-long"]});
+    w.set("provider", provider);
+    let mut s = w.open().await;
+    s.turn("play the game with a tiny flash 2 agent").await;
+    assert_eq!(w.model.asked()[1]["model"], "tiny-2-flash");
+    let told = s.seen.iter().rev().find_map(|h| match &h.event {
+        Event::Agent {
+            title, model, used, ..
+        } => Some((title.clone(), model.clone(), used.input)),
+        _ => None,
+    });
+    let (_, model, input) = told.unwrap();
+    assert_eq!((model.as_str(), input), ("tiny-2-flash", 70));
+    let title = s
+        .seen
+        .iter()
+        .any(|h| matches!(&h.event, Event::Agent { title, .. } if title == "Play the game"));
+    assert!(title);
+    // One that there isn't starts nothing, and the model hears which there are.
+    s.turn("and with a huge one").await;
+    let last = w.model.last("tool", None);
+    assert!(
+        last.contains("tiny-2-flash-long") && last.contains("nothing was started"),
+        "{last}"
+    );
+}
+
 /// One sub-agent is stopped with what is under it, and the other goes on.
 #[tokio::test]
 async fn one_sub_agent_is_stopped() {
@@ -576,7 +637,9 @@ async fn one_sub_agent_is_stopped() {
     s.idle().await;
     let last = w.model.asked().last().unwrap().to_string();
     assert!(
-        last.contains("beside is done") && last.contains("agent stopped"),
+        last.contains("beside is done")
+            && last.contains("agent stopped by the user")
+            && last.contains("Don't start it again unless they ask"),
         "{last}"
     );
     tokio::time::sleep(Duration::from_secs(1)).await;

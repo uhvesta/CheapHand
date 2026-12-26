@@ -523,22 +523,22 @@ Ctrl-P     what runs without …
 │                   │  Ctrl-P     what runs without asking             │
 ╰──────────────────────────────────────────────────────────────────────╯
 
-@ Find where the total is computed
-  … 2 commands before
-    $ rg -n 'total 2' src
-    $ rg -n 'total 3' src
-    $ rg -n 'total 4' src
-    $ rg -n 'total 5' src
+* Agent: Find where the total is computed  thinks, after 6 steps
 
 
 
 
 
-  ~/shop
+
+
+
+
+
+  ~/shop                                        1 agent at work, /tasks
 ╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
 ┃
 ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
-  Chat · Asks first · ⠸ Working 0s, 1 agent, Esc stops       12.3k/160k
+  Chat · Asks first · ⠸ Working 0s, Esc stops   12.3k/160k · gpt-x high
 
 === a sub-agent of a sub-agent asks
 ╭──────────────────────────────────────────────────────────────────────╮
@@ -549,14 +549,14 @@ Ctrl-P     what runs without …
 │                   │  Ctrl-P     what runs without asking             │
 ╰──────────────────────────────────────────────────────────────────────╯
 
-@ Check every price
-    $ ls src
-    @ Check the prices in src/cart.rs
-      $ sed -i s/1/2/ src/cart.rs
+* Agent: Check every price  waits for your answer
 
 
 
-  ~/shop
+
+
+
+  ~/shop                                       2 agents at work, /tasks
 ╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
 ┃ Run this command?  for the sub-agent: Check the prices in src/cart.rs
 ┃   sed -i s/1/2/ src/cart.rs
@@ -575,7 +575,7 @@ Ctrl-P     what runs without …
 │                   │  Ctrl-P     what runs without asking             │
 ╰──────────────────────────────────────────────────────────────────────╯
 
-@ Find where the total is computed  agent done, 6 commands · 12s
+* Agent: Find where the total is computed  agent done, 6 commands · 12s
 
 
 
@@ -791,14 +791,14 @@ $ cargo test  4.2s · 30 lines
 │                   │  Ctrl-P     what runs without asking             │
 ╰──────────────────────────────────────────────────────────────────────╯
 
-@ Find the Snake game and play it.
+* Agent: Find the Snake game and play it.  starts
 
 
 
 
 
 
-  ~/shop
+  ~/shop                                        1 agent at work, /tasks
   waits  notice how the game is not being played?
          ok
   Waits for the agent to finish · ↑ takes it back to edit
@@ -806,7 +806,7 @@ $ cargo test  4.2s · 30 lines
 ╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
 ┃
 ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
-  Chat · Asks first · ⠸ Working 0s, 1 agent, Esc stops       12.3k/160k
+  Chat · Asks first · ⠸ Working 0s, Esc stops   12.3k/160k · gpt-x high
 
 === messages wait for a sub-agent, narrow
 ╭────────────────────────────────────────────────╮
@@ -820,10 +820,10 @@ $ cargo test  4.2s · 30 lines
 │  Ctrl-P     what runs without asking           │
 ╰────────────────────────────────────────────────╯
 
-@ Find the Snake game and play it.
+* Agent: Find the Snake game and play it.  starts
 
 
-  ~/shop
+  ~/shop                  1 agent at work, /tasks
   waits  notice how the game is not being played?
          ok
   Waits for the agent to finish

@@ -487,6 +487,7 @@ impl Planner {
                 Effect::Copy(text) => self.out.push(Wish::Copy(text)),
                 Effect::Review(id) => c.read_review(id),
                 Effect::PullChanges => c.read_pull(),
+                Effect::Agent { call, .. } => c.go_to_call(&call),
                 Effect::Leave(_) => self.go_back(),
                 Effect::Todo(title) => self.open(&title),
                 Effect::Inbox => self.open_inbox(),

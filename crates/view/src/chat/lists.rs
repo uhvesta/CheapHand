@@ -1,7 +1,9 @@
 //! The lists of what a session has: modes and rules, servers, background commands, schedules.
 
-use cheaphand_protocol::{AgentMode, Command, Keep, McpServer, Permissions, Rule, Verdict};
-use cheaphand_text::{duration, first_line, plural, span, tilde};
+use cheaphand_protocol::{
+    AgentMode, Command, Keep, McpServer, Permissions, Rule, Schedule, Verdict,
+};
+use cheaphand_text::{first_line, plural, span, tilde};
 
 use super::questions::plain_rule;
 use super::{Chat, Shows};
@@ -356,40 +358,11 @@ impl Chat {
 
     // ------------------------------------------------------------ what goes on by itself
 
-    pub(super) fn offer_tasks(&mut self) {
-        if self.tasks.is_empty() {
-            return self.note("No command runs in the background.");
-        }
-        let items = self
-            .tasks
-            .iter()
-            .map(|t| {
-                let hint = format!("{}, {}", t.status, duration(t.ms));
-                Item::new(first_line(&t.command, 80), hint, Pick::Task(t.id.clone()))
-            })
-            .collect();
-        self.menu = Some(Menu::new("Commands in the background", items));
-    }
-
-    pub(super) fn offer_task(&mut self, id: &str) {
+    /// Shows what a command in the background wrote so far, or once it has ended the call that
+    /// started it.
+    pub(super) fn open_task(&mut self, id: &str, call: &str) {
         let Some(t) = self.tasks.iter().find(|t| t.id == id) else {
-            return self.flash("It has ended.");
-        };
-        let items = vec![
-            Item::new(
-                "See its output",
-                "the last lines",
-                Pick::TaskOutput(id.to_owned()),
-            ),
-            Item::new("Stop it", "", Pick::Kill(id.to_owned())),
-        ];
-        let about = vec![format!("Its output goes to {}", t.log)];
-        self.menu = Some(Menu::new(first_line(&t.command, 80), items).about(about));
-    }
-
-    pub(super) fn show_output(&mut self, id: &str) {
-        let Some(t) = self.tasks.iter().find(|t| t.id == id) else {
-            return self.flash("It has ended.");
+            return self.go_to_call(call);
         };
         let log = t.log.replace('\'', "'\\''");
         self.tell(Command::Shell {
@@ -405,15 +378,7 @@ impl Chat {
         let items = self
             .schedules
             .iter()
-            .map(|s| {
-                let every = span(s.seconds);
-                let hint = if s.once {
-                    format!("once, after {every}")
-                } else {
-                    format!("every {every}")
-                };
-                Item::new(first_line(&s.text, 80), hint, Pick::Schedule(s.clone()))
-            })
+            .map(|s| Item::new(first_line(&s.text, 80), when(s), Pick::Schedule(s.clone())))
             .collect();
         self.menu = Some(Menu::new("Scheduled messages", items));
     }
@@ -479,6 +444,16 @@ fn seconds_of(s: &str) -> Option<u64> {
         total = total.checked_add(n.checked_mul(unit)?)?;
     }
     (number.is_empty() && total > 0).then_some(total)
+}
+
+/// When a scheduled message goes.
+pub(super) fn when(s: &Schedule) -> String {
+    let every = span(s.seconds);
+    if s.once {
+        format!("once, after {every}")
+    } else {
+        format!("every {every}")
+    }
 }
 
 #[cfg(test)]

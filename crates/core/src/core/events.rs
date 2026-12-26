@@ -2,14 +2,14 @@
 
 use std::path::{Path, PathBuf};
 
-use cheaphand_protocol::{Event, Point, Way};
+use cheaphand_protocol::{Event, Point, Tally, Way};
 use serde_json::{Value, json};
 
 use super::swap::Stage;
 use super::{Ask, Core, CoreOptions, Fx, said};
 use crate::json::Json;
 use crate::spending::{For, tally_of};
-use crate::text::first_line;
+use crate::text::{first_line, one_line};
 use crate::transcript::fold;
 
 /// The name that a provider of the user's own is given in the runtime.
@@ -99,14 +99,25 @@ fn of_the_cli(tool: &str, args: &Value) -> Option<(&'static str, String)> {
     })
 }
 
+/// What is known of a sub-agent from the call that starts it.
+fn agent_of(data: &Value) -> Option<Event> {
+    let args = data.at("arguments");
+    let (title, name) = (one_line(args.text("title")), args.text("agent").to_owned());
+    let says = data.text("toolName") == "agent" && !(title.is_empty() && name.is_empty());
+    says.then(|| Event::Agent {
+        call: data.text("toolCallId").to_owned(),
+        title,
+        name,
+        model: String::new(),
+        used: Tally::default(),
+    })
+}
+
 fn tool_start(data: &Value) -> Event {
     let tool = data.text("toolName");
     let args = data.at("arguments");
     let shown = match tool {
         "bash" if !args.text("command").is_empty() => args.text("command").to_owned(),
-        "agent" if !args.text("agent").is_empty() => {
-            format!("{}: {}", args.text("agent"), args.text("task"))
-        }
         "agent" if !args.text("task").is_empty() => args.text("task").to_owned(),
         "ask" => args.text("question").to_owned(),
         "read" | "edit" | "write" if !args.text("path").is_empty() => of_file(args),
@@ -412,6 +423,7 @@ impl Core {
                     },
                     None => tool_start(data),
                 });
+                fx.events.extend(agent_of(data));
             }
             _ => {
                 match kind {
@@ -479,6 +491,7 @@ impl Core {
             "tool.execution_start" => {
                 self.open_calls.push(data.text("toolCallId").to_owned());
                 fx.events.push(tool_start(data));
+                fx.events.extend(agent_of(data));
             }
             "tool.execution_complete" => {
                 let call = data.text("toolCallId");
@@ -606,7 +619,10 @@ pub(super) fn show(kind: &str, data: &Value, fx: &mut Fx) {
                 fx.events.push(Event::Answer { text });
             }
         }
-        "tool.execution_start" => fx.events.push(tool_start(data)),
+        "tool.execution_start" => {
+            fx.events.push(tool_start(data));
+            fx.events.extend(agent_of(data));
+        }
         "tool.execution_complete" => fx.events.push(tool_end(data)),
         _ => {}
     }

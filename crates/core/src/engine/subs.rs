@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use super::{Engine, ask_only};
 use crate::between::ForItem;
-use crate::core::{AgentSpec, Core, CoreOptions, Fx, JobDone, Runner, Started};
+use crate::core::{AgentSpec, BY_USER, Core, CoreOptions, Fx, JobDone, Runner, Started};
 use crate::prompt::of_child;
 use crate::spending::For;
 use crate::store::session_dir;
@@ -32,6 +32,8 @@ pub(super) struct Sub {
     ended: Option<(String, bool)>,
     /// Whoever started it has its answer. It goes on only if somebody talks to it.
     told: bool,
+    /// The user stops it.
+    halted: bool,
     /// Its name among what runs in the background, if whoever started it goes on meanwhile.
     pub task: Option<String>,
 }
@@ -45,6 +47,9 @@ impl Sub {
 impl Engine {
     /// Starts a sub-agent for the session `parent`, or keeps it for later when many are at work.
     pub(super) async fn start_sub(&mut self, parent: &str, spec: AgentSpec) {
+        if !spec.model.is_empty() && !spec.named {
+            return Box::pin(self.start_named(parent, spec)).await;
+        }
         if self.at_work() >= MOST {
             return self.waiting_subs.push((parent.to_owned(), spec));
         }
@@ -92,9 +97,10 @@ impl Engine {
         };
         let mut core = Core::new(opts, Uuid::new_v4().to_string(), false);
         core.sizes = self.core.sizes.clone();
-        core.model = kind
-            .map(|k| k.model)
-            .filter(|m| !m.is_empty())
+        core.model = Some(spec.model.clone())
+            .into_iter()
+            .chain(kind.map(|k| k.model))
+            .find(|m| !m.is_empty())
             .unwrap_or_else(|| self.core.model.clone());
         if core.model == self.core.model {
             core.effort.clone_from(&self.core.effort);
@@ -123,8 +129,10 @@ impl Engine {
             commands: 0,
             ended: None,
             told: false,
+            halted: false,
             task: None,
         });
+        self.tell_of_sub(&who);
         Box::pin(self.apply(&who, fx)).await;
         if background {
             self.sub_goes_on(&call).await;
@@ -142,6 +150,24 @@ impl Engine {
                 .unwrap_or_default(),
             task: s.spec.task.clone(),
         })
+    }
+
+    /// Tells what there is to know of the sub-agent whose session is `who`, which its user can't see
+    /// by what it does.
+    pub(super) fn tell_of_sub(&self, who: &str) {
+        let of = |who: &str| self.subs.iter().find(|s| s.core.session == who);
+        let Some(s) = of(who) else { return };
+        let used = { self.core.ledger.agents.iter().rev() }.find(|a| a.call == s.spec.call);
+        let _ = self.out.send(Happened {
+            agent: of(&s.parent).map(|p| p.spec.call.clone()),
+            event: Event::Agent {
+                call: s.spec.call.clone(),
+                title: s.spec.title.clone(),
+                name: s.spec.kind.clone(),
+                model: s.core.model.clone(),
+                used: used.map(|a| a.used).unwrap_or_default(),
+            },
+        });
     }
 
     /// How many levels a session is below the main one.
@@ -202,6 +228,9 @@ impl Engine {
     /// Says something to a sub-agent: at its next step while it works, and otherwise it goes on
     /// with its conversation.
     pub(super) async fn say_to_sub(&mut self, call: &str, text: String) {
+        if let Some(s) = self.subs.iter_mut().find(|s| s.spec.call == call) {
+            s.halted = false;
+        }
         let Some(who) = self.sub_of(call) else {
             return self.tell(Event::error(
                 "That sub-agent can't be talked to any more.".to_owned(),
@@ -233,12 +262,29 @@ impl Engine {
 
     /// Stops one sub-agent, with what is under it.
     pub(super) async fn halt_sub(&mut self, call: &str) {
-        const WHY: &str = "stopped by the user";
-        let Some(who) = self.sub_of(call) else { return };
-        self.stop_below(who.clone(), Some(call.to_owned()), WHY, true);
+        let Some(who) = self.sub_of(call) else {
+            return self.halt_waiting(call).await;
+        };
+        self.stop_below(who.clone(), Some(call.to_owned()), BY_USER, true);
+        if let Some(s) = self.subs.iter_mut().find(|s| s.spec.call == call) {
+            s.halted = s.works();
+        }
         self.with(&who, |c, now, fx| c.command(Command::Abort, now, fx))
             .await;
-        self.stop_jobs(WHY, |j| j.who == who).await;
+        self.stop_jobs(BY_USER, |j| j.who == who).await;
+    }
+
+    /// Stops one that hasn't begun yet.
+    async fn halt_waiting(&mut self, call: &str) {
+        let Some(at) = self.waiting_subs.iter().position(|w| w.1.call == call) else {
+            return;
+        };
+        let (parent, spec) = self.waiting_subs.remove(at);
+        let d = JobDone {
+            status: BY_USER.to_owned(),
+            ..JobDone::default()
+        };
+        self.answer_for(&parent, &spec, d).await;
     }
 
     fn sub_of(&self, call: &str) -> Option<String> {
@@ -255,7 +301,7 @@ impl Engine {
         Some(s.spec.call.clone())
     }
 
-    async fn refuse_sub(&mut self, parent: &str, spec: &AgentSpec, text: String) {
+    pub(super) async fn refuse_sub(&mut self, parent: &str, spec: &AgentSpec, text: String) {
         let d = JobDone {
             text,
             status: "nothing was started".to_owned(),
@@ -285,7 +331,11 @@ impl Engine {
         match &e {
             Event::Answer { text } => s.answer.clone_from(text),
             Event::Idle { aborted } => {
-                let how = if *aborted { "stopped" } else { "done" };
+                let how = match aborted {
+                    false => "done",
+                    true if s.halted => BY_USER,
+                    true => "stopped",
+                };
                 s.ended.get_or_insert((how.to_owned(), !aborted));
             }
             Event::Error { text, .. } => {

@@ -65,7 +65,7 @@ Everything the documentation of GitHub Copilot CLI (1.0.129) and Claude Code (2.
 | Pick, default, effort | Yes | `/model`, `/effort`, `-m`, and the settings |
 | Long context | Yes | `NAME:long`, for models that have it |
 | A provider of your own | Yes | `provider`: what speaks like OpenAI, Azure or Anthropic, through the runtime |
-| Models for planning, judging and sub-agents | Yes | `plan_model`, `judge_model`, and `model` of a named agent |
+| Models for planning, judging and sub-agents | Yes | `plan_model`, `judge_model`, `model` of a named agent, or name one when you ask for a sub-agent |
 | Credits and quota | Yes | The session's in the bottom line and each turn's at its end, which `show_credits` turns off; `/usage`, by turn, model, sub-agent and side chat; `most_credits` limits what goes on by itself |
 | Changing the model when one is overloaded, second opinions, fused models | No | The runtime tries again. `/model` is a word away |
 

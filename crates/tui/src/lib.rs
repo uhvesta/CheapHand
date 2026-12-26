@@ -1,5 +1,6 @@
 //! The terminal front end: a window over the client of the local server.
 
+mod agents;
 mod app;
 mod below;
 mod blocks;

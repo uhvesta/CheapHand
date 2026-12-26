@@ -30,7 +30,7 @@ pub struct Table {
 }
 
 /// Billionths of a credit in words. What rounds to nothing isn't nothing.
-fn cost(nano: u64) -> String {
+pub(crate) fn cost(nano: u64) -> String {
     match (nano, credits(nano.saturating_add(500_000) / 1_000_000)) {
         (0, _) => "0".to_owned(),
         (_, c) if c == "0.00" => "<0.01".to_owned(),
