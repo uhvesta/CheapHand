@@ -1351,7 +1351,7 @@ fn changes_to_files_are_asked_about_with_what_they_change() {
         panic!("{:?}", p.events)
     };
     assert_eq!(detail, "a\n@@ -1,2 +1,2 @@\n one\n-two\n+2");
-    assert_eq!(suggest, &["edit"]);
+    assert_eq!(suggest, &["edits"]);
     p.event(
         "external_tool.requested",
         json!({"toolCallId": "2", "toolName": "edit", "arguments": edit}),

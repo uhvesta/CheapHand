@@ -22,35 +22,98 @@ pub(crate) use index::tracked;
 pub(crate) use keys::Look;
 pub(crate) use pages::{is_of_skill, is_page, without_pages};
 pub(crate) use parse::{Script, Simple, Word, parse};
-pub(crate) use places::opens_secret;
+pub(crate) use places::{opens_secret, sensitive};
 pub(crate) use reads::{Here, Reader, keys_shown, names_secrets, only_looks, only_reads};
 
 /// Programs whose first word says little, because the second names what they do.
-const WITH_SUBCOMMANDS: [&str; 34] = [
-    "apt", "apt-get", "aws", "az", "bazel", "blood", "brew", "bun", "bundle", "cargo", "composer",
-    "deno", "docker", "dotnet", "gcloud", "gh", "git", "go", "gradle", "helm", "jj", "kubectl",
-    "make", "mvn", "npm", "npx", "pip", "pip3", "pnpm", "podman", "poetry", "rustup", "uv", "yarn",
+const WITH_SUBCOMMANDS: [&str; 55] = [
+    "apt",
+    "apt-get",
+    "aws",
+    "az",
+    "bazel",
+    "blood",
+    "brew",
+    "bun",
+    "bundle",
+    "cargo",
+    "composer",
+    "conda",
+    "deno",
+    "docker",
+    "docker-compose",
+    "doppler",
+    "dotnet",
+    "fnm",
+    "gcloud",
+    "gh",
+    "git",
+    "go",
+    "gradle",
+    "hatch",
+    "helm",
+    "heroku",
+    "jj",
+    "kubectl",
+    "lerna",
+    "make",
+    "mamba",
+    "mix",
+    "mvn",
+    "nix",
+    "npm",
+    "npx",
+    "nx",
+    "op",
+    "pdm",
+    "pip",
+    "pip3",
+    "pipenv",
+    "pixi",
+    "pnpm",
+    "podman",
+    "poetry",
+    "pyenv",
+    "rbenv",
+    "rustup",
+    "rye",
+    "swift",
+    "turbo",
+    "uv",
+    "volta",
+    "yarn",
 ];
 /// Programs that run whatever they are given, or change what they like, so that a rule on their name
 /// would allow anything. Versions behind the name are left out, as in `python3.12`.
-const RUNS_ANYTHING: [&str; 103] = [
+const RUNS_ANYTHING: [&str; 138] = [
     ".",
     "arch",
     "ash",
     "at",
     "awk",
+    "aws-vault",
     "bash",
     "batch",
     "bunx",
     "busybox",
     "bwrap",
     "caffeinate",
+    "ccache",
+    "chamber",
+    "chpst",
     "chroot",
     "chrt",
+    "cmd",
     "command",
+    "concurrently",
+    "cross-env",
     "csh",
     "dash",
+    "dbus-run-session",
     "doas",
+    "dotenv",
+    "dotenvx",
+    "eatmydata",
     "ed",
     "elixir",
     "elvish",
@@ -58,22 +121,33 @@ const RUNS_ANYTHING: [&str; 103] = [
     "entr",
     "env",
     "erl",
+    "esno",
     "eval",
     "ex",
     "exec",
     "expect",
+    "faketime",
     "find",
     "firejail",
     "fish",
     "flock",
     "gawk",
     "gdb",
+    "genv",
+    "gfind",
     "ghci",
+    "gnice",
+    "gnohup",
     "gsed",
+    "gstdbuf",
+    "gtar",
+    "gtimeout",
+    "gxargs",
     "iex",
     "ionice",
     "ipython",
     "irb",
+    "jiti",
     "jshell",
     "julia",
     "ksh",
@@ -86,28 +160,36 @@ const RUNS_ANYTHING: [&str; 103] = [
     "nice",
     "node",
     "nodejs",
+    "nodemon",
     "nohup",
     "nsenter",
     "nu",
     "nvim",
+    "onchange",
     "osascript",
     "parallel",
     "perl",
     "php",
     "pipx",
     "pkexec",
+    "powershell",
+    "prlimit",
     "pwsh",
     "pypy",
     "python",
+    "rlwrap",
     "rm",
     "rscript",
     "rsync",
     "ruby",
+    "runcon",
     "runuser",
     "screen",
     "script",
     "sed",
+    "sem",
     "setsid",
+    "sg",
     "sh",
     "source",
     "ssh",
@@ -116,6 +198,7 @@ const RUNS_ANYTHING: [&str; 103] = [
     "strace",
     "su",
     "sudo",
+    "systemd-inhibit",
     "systemd-run",
     "tar",
     "taskset",
@@ -127,48 +210,81 @@ const RUNS_ANYTHING: [&str; 103] = [
     "toybox",
     "ts-node",
     "tsx",
+    "unbuffer",
     "unshare",
     "uvx",
     "vi",
     "vim",
+    "vite-node",
     "watch",
+    "watchexec",
     "wish",
     "xargs",
     "xvfb-run",
     "zip",
     "zsh",
+    "zx",
 ];
 /// Programs that do what they are for by themselves, and run anything if they are told to. A rule on
 /// one of them would allow that as well.
-const RUNS_IF_TOLD: [&str; 25] = [
+const RUNS_IF_TOLD: [&str; 54] = [
+    "alacritty",
+    "ansible",
+    "ansible-playbook",
     "asdf",
+    "bpython",
+    "cheaphand",
+    "claude",
+    "codex",
+    "copilot",
+    "corepack",
     "crontab",
     "dc",
     "direnv",
+    "emacsclient",
     "fakeroot",
     "fd",
     "fdfind",
+    "fly",
+    "flyctl",
+    "gnome-terminal",
+    "groovy",
     "hyperfine",
+    "java",
+    "jbang",
+    "kitty",
+    "konsole",
+    "kotlin",
     "less",
     "m4",
     "man",
     "mise",
     "mysql",
+    "nc",
     "ncat",
+    "netcat",
     "nix-shell",
     "perf",
     "proot",
     "psql",
     "rg",
+    "scala",
+    "scp",
     "setpriv",
     "sftp",
     "socat",
     "sort",
     "sqlite3",
+    "ssh-keygen",
+    "tcpdump",
     "valgrind",
+    "vimdiff",
+    "wezterm",
+    "xterm",
+    "zellij",
 ];
 /// Words by which a command that a rule names would run, or write to, whatever comes with them.
-const HANDS_ON: [(&str, &[&str], &[&str]); 10] = [
+const HANDS_ON: [(&str, &[&str], &[&str]); 14] = [
     ("git", &["push"], &["--receive-pack", "--exec", "ext::"]),
     ("git", &["fetch", "pull"], &["--upload-pack", "ext::"]),
     (
@@ -223,11 +339,26 @@ const HANDS_ON: [(&str, &[&str], &[&str]); 10] = [
             "${",
         ],
     ),
+    (
+        "npm",
+        &[],
+        &[
+            "--globalconfig",
+            "--node-options",
+            "--script-shell",
+            "--userconfig",
+        ],
+    ),
+    ("pnpm", &[], &["--script-shell"]),
+    ("kubectl", &[], &["--kubeconfig"]),
+    ("helm", &[], &["--kubeconfig", "--post-renderer"]),
 ];
 /// Second words whose third is a program or a script: `uv run pytest`.
 const RUNNERS: [&str; 4] = ["run", "exec", "x", "dlx"];
+/// Those of [`WITH_SUBCOMMANDS`] whose `create NAME` and `init NAME` run a package.
+const MAKERS: [&str; 4] = ["bun", "npm", "pnpm", "yarn"];
 /// Commands that take another one along, or a setting that names one, wherever it stands.
-const TAKES_COMMANDS: [(&str, &[&str]); 7] = [
+const TAKES_COMMANDS: [(&str, &[&str]); 15] = [
     ("deno", &["eval", "run"]),
     ("docker", &["compose", "container", "exec", "run"]),
     (
@@ -235,8 +366,10 @@ const TAKES_COMMANDS: [(&str, &[&str]); 7] = [
         &[
             "bisect",
             "config",
+            "credential",
             "difftool",
             "filter-branch",
+            "hook",
             "mergetool",
             "submodule",
         ],
@@ -245,6 +378,14 @@ const TAKES_COMMANDS: [(&str, &[&str]); 7] = [
     ("podman", &["compose", "container", "exec", "run"]),
     ("rustup", &["run"]),
     ("uv", &["tool"]),
+    ("docker-compose", &["exec", "run"]),
+    ("gcloud", &["compute"]),
+    ("gh", &["alias", "extension"]),
+    ("heroku", &["run"]),
+    ("nix", &["develop", "shell"]),
+    ("npm", &["config", "explore", "set"]),
+    ("pnpm", &["config", "set"]),
+    ("yarn", &["config"]),
 ];
 
 /// The name of a program without its folder.
@@ -255,8 +396,9 @@ fn short(name: &str) -> &str {
 /// Whether `name` is a program that runs whatever it is given.
 pub(crate) fn runs_anything(name: &str) -> bool {
     let low = short(name).to_lowercase();
+    let low = low.strip_suffix(".exe").unwrap_or(&low);
     let bare = low.trim_end_matches(|c: char| c.is_ascii_digit() || ".-".contains(c));
-    [low.as_str(), bare]
+    [low, bare]
         .iter()
         .any(|n| (!n.is_empty() || low == ".") && RUNS_ANYTHING.contains(n))
 }
@@ -269,11 +411,14 @@ pub(crate) fn hands_on(s: &Script, c: &Simple) -> bool {
         return false;
     };
     let name = short(&first.text);
+    // What comes after `--` is for the script.
+    let end = rest.iter().position(|w| name == "npm" && w.text == "--");
+    let rest = &rest[..end.unwrap_or(rest.len())];
     let sub = rest.first().map_or("", |w| w.text.as_str());
     let hands = |t: &str, by: &str| {
         let option = t.split('=').next().unwrap_or(t);
-        if name == "git" && by.starts_with("--") {
-            // Git takes the beginning of an option for the whole.
+        if ["git", "npm"].contains(&name) && by.starts_with("--") {
+            // These take the beginning of an option for the whole.
             option.len() > 3 && by.starts_with(option)
         } else if by.len() == 2 && by.starts_with('-') {
             t.starts_with('-') && !t.starts_with("--") && t.contains(&by[1..])
@@ -484,7 +629,8 @@ pub(crate) fn stem(c: &Simple) -> Option<String> {
         return None;
     }
     // `npm run build` and `cargo run` are only as narrow as what they run.
-    if RUNNERS.contains(&sub) {
+    let makes = MAKERS.contains(&short) && ["create", "init"].contains(&sub);
+    if RUNNERS.contains(&sub) || makes {
         let what = named(2).filter(|w| !runs_anything(w))?;
         return Some(format!("{name} {sub} {what}"));
     }

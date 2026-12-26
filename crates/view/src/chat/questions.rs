@@ -186,9 +186,8 @@ impl Asked {
                 if *edits {
                     let mut c = Choice::new("Yes, and allow all edits", Answer::Edits)
                         .or("in this session", Answer::Edits);
-                    // A rule for this one command alone won't fit the next edit.
-                    let alone = |r: &String| r.ends_with(')') && !r.ends_with(":*)");
-                    if !suggest.is_empty() && !suggest.iter().any(alone) {
+                    // Any other rule is about more than edits, or less.
+                    if suggest == &["edits"] {
                         c = c.or(&always, kept);
                     }
                     out.push(c);

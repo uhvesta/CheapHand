@@ -1202,7 +1202,14 @@ fn numbers_answer_as_in_other_programs_but_never_for_good() {
 #[test]
 fn one_answer_lets_the_edits_of_a_session_run() {
     let exact = "bash(sed -i s/a/b/ x)";
-    for (tool, suggest, scopes) in [("bash", exact, 1), ("edit", "edit", 2)] {
+    // What is kept is what the words say, and no rule that lets `edit` or `cp` write anywhere.
+    for (tool, suggest, scopes) in [
+        ("bash", exact, 1),
+        ("bash", "bash(cp:*)", 1),
+        ("edit", "edit", 1),
+        ("bash", "edits", 2),
+        ("edit", "edits", 2),
+    ] {
         let mut t = T::new();
         t.on(Event::Permission {
             id: "q".into(),
@@ -1498,6 +1505,8 @@ fn a_word_after_allow_is_a_mode_and_the_rest_a_command() {
         ("/allow bash(npm test)", "bash(npm test)", "session"),
         ("/allow project git push *", "bash(git push:*)", "project"),
         ("/allow edit", "edit", "session"),
+        ("/allow project edits", "edits", "project"),
+        ("/deny Bash", "bash", "session"),
         ("/allow tool deploy", "deploy", "session"),
         ("/allow scripts/test", "bash(scripts/test:*)", "session"),
     ] {
@@ -1506,6 +1515,12 @@ fn a_word_after_allow_is_a_mode_and_the_rest_a_command() {
         assert_eq!(
             (&a[0].1["rule"], &a[0].1["keep"]),
             (&json!(rule), &json!(keep))
+        );
+    }
+    for line in ["/allow *", "/allow everywhere :*", "/allow project"] {
+        assert!(
+            t.say(line).is_empty(),
+            "{line} isn't every command there is"
         );
     }
     t.say("/allow");

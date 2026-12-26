@@ -578,7 +578,7 @@ fn files_that_are_read_and_changed() {
         tool: "edit".into(),
         detail: format!("src/cart.rs\n{change}"),
         why: String::new(),
-        suggest: vec!["edit".into()],
+        suggest: vec!["edits".into()],
         edits: true,
     });
     t.check("a change to a file is asked about");

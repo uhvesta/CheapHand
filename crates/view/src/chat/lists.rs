@@ -27,6 +27,7 @@ fn said(v: Verdict) -> &'static str {
 /// The tools that a word alone means.
 const TOOLS: &[&str] = &[
     "bash",
+    "edits",
     "shell",
     "edit",
     "write",
@@ -45,10 +46,17 @@ fn rule_of(text: &str, is_server: impl Fn(&str) -> bool) -> String {
     let of_server = text
         .split_once('/')
         .is_some_and(|(s, t)| is_server(s) && (t == "*" || is_name(t)));
-    if is_rule || of_server || TOOLS.contains(&text) {
+    if let Some(tool) = TOOLS.iter().find(|t| t.eq_ignore_ascii_case(text)) {
+        return (*tool).to_owned();
+    }
+    if is_rule || of_server {
         return text.to_owned();
     }
-    format!("bash({}:*)", text.trim_end_matches([' ', '*', ':']))
+    match text.trim_end_matches([' ', '*', ':']) {
+        // A star alone would be every command there is.
+        "" => String::new(),
+        begins => format!("bash({begins}:*)"),
+    }
 }
 
 fn is_name(s: &str) -> bool {
@@ -158,17 +166,17 @@ impl Chat {
             "everywhere" | "user" => (Keep::User, more.trim()),
             _ => (Keep::Session, rest),
         };
+        let known = |s: &str| {
+            self.servers.iter().any(|v| v.name == s)
+                || self.folder.mcp_servers.iter().any(|v| v == s)
+        };
+        let rule = rule_of(rule, known);
         if rule.is_empty() {
             let v = verdict(v);
             return self.error(format!(
                 "Write the command behind it, such as /{v} npm test, or a tool, such as /{v} edit."
             ));
         }
-        let known = |s: &str| {
-            self.servers.iter().any(|v| v.name == s)
-                || self.folder.mcp_servers.iter().any(|v| v == s)
-        };
-        let rule = rule_of(rule, known);
         let text = format!("{} {}, {}.", said(v), plain_rule(&rule), self.kept_in(keep));
         self.tell_open(Command::Rule {
             verdict: v,

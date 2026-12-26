@@ -9,7 +9,7 @@ use super::{Core, Fx, JudgeSpec, said};
 use crate::between::{find_session, looser, read_from_other};
 use crate::filetools::FileCall;
 use crate::json::Json;
-use crate::rules::{Call, Judgement};
+use crate::rules::{Call, EDITS, Judgement};
 use crate::text::one_line;
 use crate::text::without_pastes;
 use crate::toolset::Doer;
@@ -245,10 +245,14 @@ impl Core {
     }
 
     /// Puts the question to the user.
-    fn put(&mut self, mut p: Pending, why: String, suggest: Vec<String>, fx: &mut Fx) {
+    fn put(&mut self, mut p: Pending, why: String, mut suggest: Vec<String>, fx: &mut Fx) {
         p.judged = false;
         let edits = self.permissions == Permissions::Ask
             && self.judge_as(&p, Permissions::Edits) == Judgement::Run;
+        if edits {
+            // The answer says all edits, and neither all of `edit` nor all of `cp`.
+            suggest = vec![EDITS.to_owned()];
+        }
         fx.events.push(Event::Permission {
             id: p.id.clone(),
             call: p.call.clone(),
