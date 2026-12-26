@@ -2245,3 +2245,53 @@ fn a_session_that_is_gone_owes_no_word_about_what_was_wanted_of_it() {
     t.0.answered(ask(true), Err("No.".into()));
     assert_eq!(t.0.entries.len(), all + 1);
 }
+
+/// Only what is stopped stops. To go somewhere else is none of that, whichever way it is done.
+#[test]
+fn a_session_that_is_left_goes_on() {
+    let talks = || {
+        let mut t = T::new();
+        t.say("go");
+        t.on(Event::User { text: "go".into() });
+        t
+    };
+    let ways: [(&str, fn(&mut T)); 4] = [
+        ("/sub", |t| {
+            t.0.command("sub");
+        }),
+        ("/cd /tmp", |t| {
+            t.0.command("cd /tmp");
+        }),
+        ("a list", |t| {
+            let pick = Pick::Session {
+                id: "other".into(),
+                cwd: "/w".into(),
+                host: String::new(),
+            };
+            t.0.menu = Some(Menu::new("Go to", vec![Item::new("other", "", pick)]));
+            t.0.choose();
+        }),
+        ("the tree", |t| t.0.open("other")),
+    ];
+    for (way, go) in ways {
+        let mut t = talks();
+        t.on(Event::Busy);
+        go(&mut t);
+        let asks = t.asks();
+        let asked = |m: &str| asks.iter().filter(|a| a.0 == m).count();
+        assert_eq!(
+            (asked("session.close"), asked("session.leave")),
+            (0, 1),
+            "{way}"
+        );
+        let says = t.0.flashed().unwrap_or_default();
+        assert_eq!(
+            says, "The session before goes on. /go - goes back to it.",
+            "{way}"
+        );
+    }
+    // The same one is opened anew, so that it takes what changed.
+    let mut t = talks();
+    t.0.start_over("");
+    assert_eq!(t.asks()[0].0, "session.close");
+}

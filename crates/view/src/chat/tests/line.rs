@@ -168,7 +168,7 @@ fn a_new_session_waits_for_the_turn_and_gets_what_was_said_after_it() {
     t.line_is(vec![]);
     let asks = t.asks();
     let asks = method(&asks);
-    assert!(asks.contains(&"session.close") && asks.contains(&"session.open"));
+    assert!(asks.contains(&"session.leave") && asks.contains(&"session.open"));
     assert!(!asks.contains(&"session.prompt"));
     assert_eq!(t.texts(), ["first here"]);
     t.on(Event::Ready {

@@ -105,7 +105,7 @@ impl Chat {
             self.ask(Ask::Leave(o.session));
             return self.note("The pull request is there: /resume opens its session.");
         }
-        self.close();
+        self.part_with(&o.session);
         self.clear();
         self.under.clear();
         self.cwd.clear();
@@ -492,7 +492,7 @@ mod tests {
         c.happened("t", user("hello").into());
         c.answered(a, Ok(json!({"session": "t"})));
         assert_eq!(c.session, "t");
-        assert!(asks(&mut c).iter().any(|a| a.0 == "session.close"));
+        assert!(asks(&mut c).iter().any(|a| a.0 == "session.leave"));
         assert!(c.entries.iter().any(|e| matches!(e.body, Body::User(_))));
 
         // One that is at work isn't left.

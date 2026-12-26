@@ -2369,11 +2369,7 @@ impl Desking {
             d.show(id);
             self.let_go(d);
         }
-        if !says.is_empty() {
-            let c = &mut d.in_view_mut().chat;
-            c.typed(says, says.len());
-            c.submit(false);
-        }
+        say(&mut d.in_view_mut().chat, says);
     }
 
     pub(crate) fn go(&self, d: &mut Desk, session: &str, cwd: &str) {
@@ -2625,19 +2621,20 @@ impl Desking {
                     d.archive = Some(String::new());
                     return;
                 }
-                if c.draft().trim() == "/sub" && c.has_talk() {
+                let line = c.draft().trim().to_owned();
+                let (first, rest) = line.split_once(char::is_whitespace).unwrap_or((&line, ""));
+                if matches!(first, "/sub" | "/child") && c.has_talk() {
                     c.typed("", 0);
                     let (parent, cwd) = (c.session.clone(), c.cwd.clone());
                     d.in_view_mut().refill += 1;
                     let host = d.host_in_view().to_owned();
-                    return self.new_talk(d, Some(cwd), &parent, &host);
+                    self.new_talk(d, Some(cwd), &parent, &host);
+                    return say(&mut d.in_view_mut().chat, rest.trim());
                 }
-                let line = c.draft().trim().to_owned();
                 if self.opens_beside(d, &line) {
                     return;
                 }
                 let c = &mut d.in_view_mut().chat;
-                let (first, rest) = line.split_once(char::is_whitespace).unwrap_or((&line, ""));
                 if matches!(first, "/new" | "/clear" | "/reset") && !c.is_beside() {
                     c.typed("", 0);
                     d.in_view_mut().refill += 1;
@@ -2754,6 +2751,14 @@ impl Desking {
             return self.do_it(d, Do::Submit { queue: false });
         }
         c.choose();
+    }
+}
+
+/// Sends the words that came with the command which opened this.
+fn say(c: &mut Chat, says: &str) {
+    if !says.is_empty() {
+        c.typed(says, says.len());
+        c.submit(false);
     }
 }
 

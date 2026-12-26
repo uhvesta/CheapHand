@@ -43,7 +43,7 @@ impl Chat {
         let items = self.all_work();
         if items.is_empty() {
             return self.note(
-                "Nothing is at work. Sub-agents, tool calls and commands in the background show here while they are.",
+                "Nothing is at work in this session. Its sub-agents, tool calls and commands in the background show here while they are. /intents shows what the others do.",
             );
         }
         let at = |p: &Pick| matches!((p, call), (Pick::Agent(a), Some(c)) if a == c);

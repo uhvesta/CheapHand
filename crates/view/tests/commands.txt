@@ -182,7 +182,7 @@
 /export
     always: · Wrote the conversation to ~/work/A-name.md.
 /tasks
-    new, after two turns, while it asks, while it is summarized, forked, rewound, side, intent, helper: · Nothing is at work. Sub-agents, tool calls and commands in the background show here while they are.
+    new, after two turns, while it asks, while it is summarized, forked, rewound, side, intent, helper: · Nothing is at work in this session. Its sub-agents, tool calls and commands in the background show here while they are. /intents shows what the others do.
     while it works: [At work: 1 lines, sleep 60]
 /every 10m look
     always: · Every 10m it is sent, while this session is open: look

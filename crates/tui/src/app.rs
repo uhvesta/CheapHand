@@ -918,9 +918,6 @@ impl App {
     fn carry_out(&mut self) -> io::Result<()> {
         for (who, e) in self.both.effects() {
             match e {
-                Effect::Ask(Ask::Close(s)) if self.tree.goes_on(&s) => {
-                    self.send(who, Ask::Leave(s))
-                }
                 Effect::Ask(a) => self.send(who, a),
                 Effect::Copy(text) => {
                     if !clipboard::put(&text)? {

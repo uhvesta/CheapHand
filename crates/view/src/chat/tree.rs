@@ -45,7 +45,9 @@ impl Chat {
     /// A new session at the top: in this folder, or in one of its own where this one has one. It
     /// works as this one does, which stays among the earlier ones.
     pub(super) fn open_new(&mut self) {
-        let (as_here, talked) = (self.as_here(), self.has_talk());
+        // Of one that goes on something else is said.
+        let ends = self.has_talk() && !self.does_something();
+        let as_here = self.as_here();
         self.under.clear();
         if self.folder.space {
             self.cwd.clear();
@@ -53,7 +55,7 @@ impl Chat {
             self.files_since = None;
         }
         self.open_as(as_here);
-        if talked {
+        if ends {
             self.flash("A fresh start. /resume has the session before it.");
         }
     }

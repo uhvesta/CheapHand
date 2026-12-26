@@ -31,7 +31,7 @@ const BUILTINS: &[Builtin] = &[
     c("yolo", "[off]", "run everything without asking"),
     c("settings", "[KEY VALUE]", "see and change the settings"),
     c("new", "[MESSAGE]", "start afresh in this folder, as /clear does; /resume has this session"),
-    c("sub", "[MESSAGE]", "start a new session under this one, with an empty conversation"),
+    c("sub", "[MESSAGE]", "start a new session under this one, which goes on with what it does"),
     c("cd", "[FOLDER]", "start a new session in another folder"),
     c("resume", "[WORDS]", "go on with an earlier session"),
     c("go", "[WORDS|-]", "go to a review or a session, or with - back to the one before"),

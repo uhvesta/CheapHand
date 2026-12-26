@@ -5,6 +5,7 @@ extern crate gpui_kit as gpui;
 mod scene;
 
 use cheaphand_desktop::desk::Action;
+use cheaphand_protocol::Event;
 use scene::{Scene, session, wide};
 use serde_json::{Value, json};
 
@@ -187,6 +188,18 @@ fn a_fresh_start_works_as_the_session_did() {
         "{open}"
     );
     // The one before goes on for itself.
+    assert!(s.asked("session.close").is_empty());
+}
+
+#[test]
+fn a_session_under_this_one_begins_with_what_was_said_and_this_one_goes_on() {
+    let mut s = scene::Scene::ready();
+    scene::done(&mut s);
+    s.on(Event::Busy);
+    s.write("/sub look at the tax");
+    s.press("enter");
+    let open = s.asked("session.open").last().cloned().unwrap();
+    assert!(open["parent"].is_string(), "{open}");
     assert!(s.asked("session.close").is_empty());
 }
 

@@ -21,7 +21,7 @@ Typing `/` offers them, and `/help` lists them with the keys. Everything they do
 | `/yolo [off]` | Run everything without asking; `off` asks again |
 | `/settings [KEY VALUE]` | See and change the settings |
 | `/new [MESSAGE]` | Start afresh in this folder, as `/clear` does; `/resume` has this session |
-| `/sub [MESSAGE]` | Start a new session under this one, with an empty conversation |
+| `/sub [MESSAGE]` | Start a new session under this one, which goes on with what it does |
 | `/cd [FOLDER]` | Start a new session in another folder |
 | `/resume [WORDS]` | Every earlier session, those of Copilot CLI too, of all folders with this one first. Type to search names, folders, IDs and what was said; `/resume ID` opens that one right away |
 | `/go [WORDS\|-]` | Go to a review or a session: one list of both, with what waits for you marked. `/go -` goes back to the session before |

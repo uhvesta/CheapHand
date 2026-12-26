@@ -770,7 +770,7 @@ impl Chat {
             self.before = Some(self.session.clone());
         }
         self.then = None;
-        self.close();
+        self.part_with(resume);
         self.clear();
         self.opens = true;
         self.catches_up = !resume.is_empty();
@@ -795,6 +795,26 @@ impl Chat {
         }
         self.look_around();
         self.ask(Ask::Open(Box::new(o)));
+    }
+
+    /// Goes from the session that was here to `next`. What it does goes on without a window, with
+    /// its sub-agents and what waits. Only the same one is closed, to be opened anew.
+    fn part_with(&mut self, next: &str) {
+        if self.session == next {
+            return self.close();
+        }
+        let works = self.does_something();
+        self.leave_session();
+        if works && !self.is_beside() {
+            self.flash("The session before goes on. /go - goes back to it.");
+        }
+    }
+
+    /// Whether the session, a sub-agent or a command of it is at work, or waits for its user.
+    fn does_something(&self) -> bool {
+        let agents = || self.agents_at_work() > 0;
+        let turn = self.busy || self.compacting || !self.questions.is_empty();
+        !self.ended && (turn || !self.tasks.is_empty() || agents())
     }
 
     /// Leaves nothing of the session that was here.

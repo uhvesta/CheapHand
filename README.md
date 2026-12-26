@@ -188,6 +188,8 @@ On the page with the settings the arrows go from one to the next, Left and Right
 
 ## Going back, branching off and summing up
 
+Going to another session stops nothing, whichever way you go there: the one you leave goes on with its sub-agents, its commands and the messages that wait, and `/go -` goes back to it. Only Esc, `/quit` and archiving stop work.
+
 - **`/clear`** (or `/new`) begins afresh in the same folder, with the same model, mode and permissions. The session before it stays in `/resume`, and in the desktop app the new one stands beside it in the tree.
 - **`/resume`** has every session in one table, whatever folder it is of: those of the folder you are in come first, then those of the same repository, and in each the last used. Type to find one by its name, its folder or what was said in it. Left and Right go through the sources, such as this folder, cheaphand, Copilot CLI and your other machines, and Tab orders them by when they were used or created. Under the table is the ID of the chosen one, which Ctrl-Y copies; `/resume ID` opens that session right away, and so does `cheaphand -r ID`. `/status` tells the ID of the session you are in, and `/copy id` copies it. `cheaphand --resume` opens with the list.
   - The sessions of Copilot CLI, and of other programs that keep theirs in `~/.copilot` or `COPILOT_HOME`, are among them from the start, and in the desktop app's Ctrl-K too. Nothing has to be imported: picking one goes on in a copy with its conversation and its model, and changes nothing of the original, which may be open there. `cheaphand -r ID` takes one as well. One that can't be opened says why. The other way round, `copilot` leaves cheaphand's sessions out of its own list; `copilot --resume=ID` opens one all the same.

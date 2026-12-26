@@ -75,9 +75,7 @@ impl T {
         loop {
             let mut wants = self.p.wants(&mut self.both);
             for e in self.both.main.effects() {
-                if let Effect::Ask(Ask::Close(s)) = &e
-                    && self.p.goes_on(s)
-                {
+                if let Effect::Ask(Ask::Leave(s)) = &e {
                     self.asked.push(("left".into(), json!(s)));
                 } else if let Effect::Ask(a) = e {
                     self.of_main(a);

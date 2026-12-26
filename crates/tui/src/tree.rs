@@ -177,9 +177,8 @@ pub(crate) struct Planner {
     old_list: bool,
     /// The session of the conversation.
     main: String,
-    /// The session that the conversation is to go to, and the one it left for that, which goes on.
+    /// The session that the conversation is to go to.
     goes: Option<String>,
-    left: Option<String>,
     out: Vec<Want>,
     /// What the user had done, until the server says that it is.
     sent: Vec<To>,
@@ -229,7 +228,6 @@ impl Planner {
             old_list: false,
             main: String::new(),
             goes: None,
-            left: None,
             out: Vec::new(),
             sent: Vec::new(),
             env,
@@ -439,18 +437,11 @@ impl Planner {
         }
     }
 
-    /// Whether the conversation left this session for another one of the tree. It goes on then until
-    /// it has nothing left to do, with all that it handed off.
-    pub fn goes_on(&mut self, session: &str) -> bool {
-        self.left.take_if(|l| l == session).is_some()
-    }
-
     /// Begins the chat that is wanted. `main` is the conversation, which has the folder and the
     /// settings; what waits there is shown there.
     fn begin(&mut self, main: &mut Screen) {
         self.main.clone_from(&main.chat.session);
         if let Some(to) = self.goes.take().filter(|to| *to != main.chat.session) {
-            self.left = Some(main.chat.session.clone());
             main.chat.open(&to);
         }
         let Some((session, review)) = self.wanted.take() else {
