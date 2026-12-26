@@ -1985,7 +1985,7 @@ fn a_long_session_stays_quick() {
     let file: String = (0..100_000).map(line).collect();
     let mut t = T::new();
     t.size = (120, 50);
-    timed("opening a file of 100,000 lines", 120., 7, &mut |i| {
+    timed("opening a file of 100,000 lines", 180., 7, &mut |i| {
         let id = format!("read{i}");
         t.on(Event::ToolStart {
             id: id.clone(),

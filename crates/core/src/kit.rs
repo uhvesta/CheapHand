@@ -374,7 +374,10 @@ mod tests {
     /// of them took minutes with these.
     #[test]
     fn hundreds_of_folders_of_skills_are_told_at_once() {
-        let env = Env::from([("CHEAPHAND_HOME".into(), "/none".into())]);
+        // The skills that come along are written there.
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path().display().to_string();
+        let env = Env::from([("CHEAPHAND_HOME".into(), home)]);
         let c = Config::load(&env).unwrap();
         let mut k = Kit::gather(&c, &env, Path::new("/none"));
         let of = |i| Skill {
