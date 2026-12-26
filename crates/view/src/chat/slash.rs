@@ -287,6 +287,7 @@ impl Chat {
             }
             Pick::Session { id, .. } | Pick::Chat(id) => self.open(&id),
             Pick::Machine(w) => self.effects.push(Effect::Machine(w)),
+            Pick::Carry(p) => self.pick_carry(p),
             Pick::Pull(url) => self.effects.push(Effect::Pull(url)),
             Pick::Review(id) => self.effects.push(Effect::Review(id)),
             Pick::ReviewIn(session, a) => self.go_to_review(&session, *a),
@@ -486,6 +487,7 @@ impl Chat {
                 let w = MachineWish::Show(rest.to_owned());
                 self.effects.push(Effect::Machine(w));
             }
+            "move" => self.wants_to_move(rest.trim()),
             "resume" => {
                 rest.clone_into(&mut self.seeks);
                 // One that is named may be of any folder.

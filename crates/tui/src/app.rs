@@ -7,9 +7,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::task::Poll;
 use std::time::Duration;
 
-use cheaphand_client::{Client, Events, Fleet, News, NoServer, Own, Place, Said, Told};
-use cheaphand_protocol::OpenSession;
-use cheaphand_view::{Ask, Chat, Effect, HERE, History, Leaving, MachineWish};
+use cheaphand_client::{
+    Arrived, Client, Events, Fleet, News, NoServer, NotMoved, Own, Place, Said, Stop, Told,
+};
+use cheaphand_protocol::{Haul, Leg, OpenSession};
+use cheaphand_view::{Ask, CarryWish, Chat, Effect, HERE, History, Leaving, MachineWish};
 use crossterm::cursor::{SetCursorStyle, Show};
 use crossterm::event::{
     DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste,
@@ -83,6 +85,12 @@ pub enum CantShow {
 
 /// Whose question it was, the machine that was asked, the question and the answer.
 type Answered = (Who, String, Ask, Result<Value, String>);
+/// What comes of moving a session.
+enum Hauled {
+    Weighed(Box<Result<Haul, String>>),
+    Leg(Leg),
+    Done(Box<Haul>, Result<Arrived, NotMoved>),
+}
 /// The same of what the todo tree asks.
 type Planned = (String, To, Result<Value, String>);
 type Window = Terminal<CrosstermBackend<BufWriter<Stdout>>>;
@@ -269,6 +277,9 @@ struct App {
     asked: Vec<To>,
     answers: mpsc::UnboundedSender<Answered>,
     plans: mpsc::UnboundedSender<Planned>,
+    hauls: mpsc::UnboundedSender<Hauled>,
+    /// Stops the session that is on its way to another machine.
+    stop: Stop,
     notices: u64,
     pictures: u64,
     titled: String,
@@ -329,6 +340,7 @@ pub async fn run(mut st: Start) -> Result<Option<Left>, CantShow> {
     let window = window()?;
     let (answers, answered) = mpsc::unbounded_channel();
     let (plans, planned) = mpsc::unbounded_channel();
+    let (hauls, hauled) = mpsc::unbounded_channel();
     let mut app = App {
         todo: Planner::new(st.opening.env.clone()),
         st,
@@ -345,6 +357,8 @@ pub async fn run(mut st: Start) -> Result<Option<Left>, CantShow> {
         asked: Vec::new(),
         answers,
         plans,
+        hauls,
+        stop: Stop::default(),
         notices: 0,
         pictures: 0,
         titled: String::new(),
@@ -353,7 +367,7 @@ pub async fn run(mut st: Start) -> Result<Option<Left>, CantShow> {
         status: Status::default(),
         background,
     };
-    let done = app.turn(told, answered, planned).await;
+    let done = app.turn(told, answered, planned, hauled).await;
     drop(held);
     done?;
     let c = &app.both.main.chat;
@@ -380,6 +394,7 @@ impl App {
         mut told: mpsc::UnboundedReceiver<Told>,
         mut answered: mpsc::UnboundedReceiver<Answered>,
         mut planned: mpsc::UnboundedReceiver<Planned>,
+        mut hauled: mpsc::UnboundedReceiver<Hauled>,
     ) -> Result<(), CantShow> {
         let mut input = Some(EventStream::new());
         let mut hup = signal(SignalKind::hangup())?;
@@ -492,6 +507,7 @@ impl App {
                         self.todo.answered(to, answer);
                     }
                 }
+                Some(h) = hauled.recv() => self.hauled(h),
                 Some(line) = tells.recv() => self.both.main.status = self.status.done(line),
                 _ = hup.recv() => break,
                 _ = term.recv() => self.leaving = Some(Leaving::Close),
@@ -615,7 +631,7 @@ impl App {
             let why = format!("{} isn't on the list of machines any more.", short(to));
             return self.both.main.chat.flash(why);
         }
-        let old = &self.both.main.chat;
+        let old = &mut self.both.main.chat;
         if !old.session.is_empty() && self.there {
             // Without anybody watching it finishes its turn.
             let left = json!({"session": old.session});
@@ -637,6 +653,7 @@ impl App {
         chat.settings = old.settings.clone();
         chat.keys_help = help();
         self.said = history_of(&self.st.home, &mut chat);
+        chat.go_on_telling(old);
         chat.open(session);
         to.clone_into(&mut self.on);
         self.there = self.fleet.client(to).is_some() && self.machines.why(to).is_none();
@@ -648,6 +665,64 @@ impl App {
         let text = self.both.main.chat.message().into_owned();
         self.both = Both::new(Screen::new(chat, self.both.main.theme));
         self.both.main.fill(&text);
+    }
+
+    /// Moves a session, or finds out what that would mean.
+    fn carry(&mut self, w: CarryWish) {
+        if !matches!(self.st.place, Place::Here { .. }) {
+            let on = self.st.place.name();
+            let why = format!(
+                "This window is for {on} alone. Start cheaphand without --host to have several machines in it, and move the session there."
+            );
+            return self.both.main.chat.note(why);
+        }
+        let (f, back, on) = (self.fleet.clone(), self.hauls.clone(), self.on.clone());
+        match w {
+            CarryWish::Where { session, words } => {
+                let all = self.machines.targets(&on);
+                self.both.main.chat.targets_are(&session, &words, &all);
+            }
+            CarryWish::Weigh { take, to } => {
+                tokio::spawn(async move {
+                    let h = f.weigh(&on, &to, take).await.map_err(|e| e.message);
+                    let _ = back.send(Hauled::Weighed(Box::new(h)));
+                });
+            }
+            CarryWish::Go(h) => {
+                let stop = Stop::default();
+                self.stop = stop.clone();
+                tokio::spawn(async move {
+                    let legs = back.clone();
+                    let tell = move |l| {
+                        let _ = legs.send(Hauled::Leg(l));
+                    };
+                    let r = f.carry((*h).clone(), stop, tell).await;
+                    let _ = back.send(Hauled::Done(h, r));
+                });
+            }
+            CarryWish::Stop => self.stop.press(),
+        }
+    }
+
+    fn hauled(&mut self, h: Hauled) {
+        let c = &mut self.both.main.chat;
+        match h {
+            Hauled::Weighed(h) => c.weighed(*h),
+            Hauled::Leg(l) => c.leg(&l),
+            Hauled::Done(h, r) => {
+                let (r, cwd) = match r {
+                    Ok(a) => (Ok(a.notes), a.cwd),
+                    Err(NotMoved::Stopped) => (Err(None), String::new()),
+                    Err(NotMoved::Failed(why)) => (Err(Some(why)), String::new()),
+                };
+                if let Some(said) = c.carried(r) {
+                    // Whoever was in it goes along.
+                    let host = if h.to.is_empty() { HERE } else { &h.to };
+                    self.go(host, &h.take.session, &cwd);
+                    self.both.main.chat.say_later(said);
+                }
+            }
+        }
     }
 
     /// Does what is wanted of the other machines.
@@ -848,6 +923,7 @@ impl App {
                 Effect::Leave(how) => self.leaving = Some(how),
                 Effect::Elsewhere { host, session, cwd } => self.go(&host, &session, &cwd),
                 Effect::Machine(w) => self.with_machines(w),
+                Effect::Carry(w) => self.carry(w),
                 Effect::KindPrompt(name) => self.writes = Some(name),
                 Effect::Draft(_)
                 | Effect::Put { .. }

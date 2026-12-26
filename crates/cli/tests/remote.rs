@@ -500,24 +500,6 @@ async fn several_machines_in_one_window() {
     let mut t = open(&["hello"]);
     t.sees("Here I am.");
     t.press("/machine box\r");
-    let up = |t: &mut Window, name: &str| {
-        let from = Instant::now();
-        loop {
-            t.press("/machine\r");
-            t.sees("Machines");
-            let line = |l: &str| l.contains(name) && l.contains("connected");
-            let there = t.text().lines().any(line);
-            t.press("\u{1b}");
-            t.until("the list gone", |s| {
-                !s.contains("among") && !s.contains("Machines")
-            });
-            if there {
-                return;
-            }
-            assert!(from.elapsed() < Duration::from_secs(20), "{}", t.text());
-            sleep(Duration::from_millis(200));
-        }
-    };
     up(&mut t, "box");
     t.press("/machine slow\r");
     t.sees("ssh asks, for slow");
@@ -586,4 +568,128 @@ async fn several_machines_in_one_window() {
     t.sees("It counted to eight.");
     drop(t);
     assert_eq!(b.w.model.asked().len(), 1);
+}
+
+/// Waits until a machine that was added is connected.
+fn up(t: &mut Window, name: &str) {
+    let from = Instant::now();
+    loop {
+        t.press("/machine\r");
+        t.sees("Machines");
+        let line = |l: &str| l.contains(name) && l.contains("connected");
+        let there = t.text().lines().any(line);
+        t.press("\u{1b}");
+        t.until("the list gone", |s| {
+            !s.contains("among") && !s.contains("Machines")
+        });
+        if there {
+            return;
+        }
+        assert!(from.elapsed() < Duration::from_secs(20), "{}", t.text());
+        sleep(Duration::from_millis(200));
+    }
+}
+
+/// From this machine to another and back, with code that is nowhere else, over a wire that is cut
+/// in the middle of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_moves_to_another_machine_and_back() {
+    let script = Script::new([bash("echo three >>a.txt"), says("Three is there.")]);
+    let own = Script::new([
+        bash("echo two >>a.txt"),
+        says("Two is there."),
+        says("Home again."),
+    ]);
+    let (Some(b), Some(here)) = (Box::new(script).await, World::new(own).await) else {
+        return;
+    };
+    let work = here.path("work");
+    fs::remove_dir_all(b.w.path("work")).unwrap();
+    fs::remove_dir_all(work.join(".git")).unwrap();
+    here.write("work/a.txt", "one\n");
+    here.write("work/.gitignore", ".env\n");
+    let git = |at: &std::path::Path, line: &str| {
+        let who = "-c user.name=Ann -c user.email=ann@example.org -c init.defaultBranch=main";
+        let line = line.replace("git ", &format!("git {who} "));
+        let mut c = Command::new("sh");
+        let out = run(c.args(["-ec", &line]).current_dir(at));
+        assert!(out.status.success(), "{line}: {out:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+    git(
+        &work,
+        "git init -q; git add .; git commit -qm first; git checkout -qb try",
+    );
+    git(
+        &work,
+        "head -c 3000000 /dev/urandom >new.bin; echo KEY=1 >.env",
+    );
+    let mut c = Command::new(program());
+    c.args(["-m", "scripted", "write two"])
+        .current_dir(&work)
+        .env_clear()
+        .envs(here.env())
+        .env("CHEAPHAND_SSH", format!("ssh -F {}", b.at("ssh_config")));
+    let mut t = Window::of(c);
+    t.sees("Two is there.");
+    t.press("/move box\r");
+    t.sees("There is no other machine");
+    t.press("/machine box\r");
+    up(&mut t, "box");
+
+    b.weather.speed.store(400_000, Ordering::Relaxed);
+    t.press("/move\r");
+    t.sees("Move this session to");
+    t.press("\r");
+    t.sees("to box?");
+    t.sees("the branch try");
+    t.sees(".env");
+    t.press("\r");
+    t.sees("% of 3 MB");
+    t.until("some of it", |s| {
+        !s.contains(" 0% of") && s.contains("% of")
+    });
+    b.weather.there.send_replace(false);
+    sleep(Duration::from_secs(4));
+    // Nothing of it shows there, and nothing went here.
+    let shown = fs::read_dir(b.w.path("home/sessions"));
+    assert_eq!(shown.map_or(0, Iterator::count), 0);
+    assert!(work.join("new.bin").exists());
+    b.weather.speed.store(0, Ordering::Relaxed);
+    b.weather.there.send_replace(true);
+    t.sees("Moved here from");
+    t.sees("on box");
+    let there = b.w.path("work");
+    assert_eq!(
+        fs::read_to_string(there.join("a.txt")).unwrap(),
+        "one\ntwo\n"
+    );
+    assert_eq!(
+        fs::read(there.join("new.bin")).unwrap(),
+        fs::read(work.join("new.bin")).unwrap()
+    );
+    assert!(!there.join(".env").exists());
+    let state = "git status --porcelain --branch; git log --format=%H";
+    assert_eq!(git(&there, state), git(&work, state));
+
+    t.press("write three\r");
+    t.sees("Three is there.");
+    let asked = b.w.model.asked()[0].to_string();
+    assert!(asked.contains("write two") && asked.contains("Two is there."));
+    t.press("/move here\r");
+    t.sees("to this computer?");
+    t.press("\r");
+    t.until("back", |s| {
+        s.contains("Moved here from") && !s.contains("to this computer")
+    });
+    let text = fs::read_to_string(work.join("a.txt")).unwrap();
+    assert_eq!(text, "one\ntwo\nthree\n", "{}", t.text());
+    t.press("are you back?\r");
+    t.sees("Home again.");
+    let last = here.model.asked().pop().unwrap().to_string();
+    assert!(last.contains("Three is there."));
+    assert_eq!(fs::read_to_string(work.join(".env")).unwrap(), "KEY=1\n");
+
+    t.press("/quit\r");
+    assert!(t.child.wait().unwrap().success());
 }

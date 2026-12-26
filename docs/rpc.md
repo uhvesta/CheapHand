@@ -115,6 +115,23 @@ A wire between machines can be cut at any time, so a connection can be made to o
 - The server keeps a client that is away for 30 minutes, with its sessions. If it answers a name that it should know with `known: false`, it has ended or given the client up: begin anew, and open the session with `resume`.
 - **The token** is in `~/.cheaphand/token` (mode `0600`), made by the first `serve --port`. Whoever comes by the port has 10 seconds to say `link.begin` with it, and is let go for saying anything else first. The socket wants none.
 
+## Moving sessions
+
+A client that is connected to two servers moves a session from one, *A*, to the other, *B*. The servers never talk to each other. The client asks and carries, and every step can be asked again when its answer was lost.
+
+| Method | At | Parameters | Result |
+|---|---|---|---|
+| `move.look` | A | `session`, `alone` (without the sessions under it), `bare` (without files) | What goes: `sessions`, `roots` (folders, with the state of each repository in them), `asks` (files that only go if they are named), `stays`, `ends`, `needs`, and `busy`: the ids of those at work, which have to be done first |
+| `move.room` | B | `going`: that answer | How it would stand there: `no` (why it can't go there, or empty), `roots` (each with its `path` and `how`: `new`, `there`, `beside` or `bare`, and `why`) and `misses`: what isn't on that machine |
+| `move.pack` | A | `take` (`session`, `alone`, `bare`, and `files`: those of `asks` that go), `room`, `sessions` (the ids of all that go, without chats beside them) | The parcel: its `id`, `bytes` and `sum`. The sessions are closed for it, and can't be opened before the move is over or dropped. One that is still right is given again |
+| `move.begin` | B | `parcel` | `at`: how many bytes of it are there from an earlier time |
+| `move.read`, `move.write` | A, B | `id`, `at`, `most` or `data` in Base64 | `data`, or up to where it is there now |
+| `move.place` | B | `id`, `room` | Checks the parcel and lays it out: `cwd`, and `notes` for the user. The sessions aren't in the list yet |
+| `move.leave` | A | `id`, `session`, `to`: what the other machine is called | Lets go of them: they are archived, and `about` has `went`. It fails if something has changed since they were packed. From here on the move is to be carried through |
+| `move.settle` | B | `id`, `session` | The sessions are in the list, and can be opened |
+| `move.drop` | both | `id` or `session` | Forgets the move. At B everything is as it was before it. After `move.settle` it only clears up at A |
+| `move.back` | A | `session` | Goes on with one that went, as it was then. The other one stays where it is |
+
 ## Sessions
 
 Any number of sessions can be open, each with its own runtime process. A client may have several, and several clients may watch one.

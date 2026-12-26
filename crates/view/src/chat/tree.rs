@@ -6,6 +6,7 @@ use cheaphand_text::{duration, plural};
 
 use super::Chat;
 use crate::chat::ask::Ask;
+use crate::chat::carry::{CarryPick, plain};
 use crate::menu::{Item, Menu, Pick};
 
 fn title_of(s: &SessionEntry) -> &str {
@@ -131,6 +132,15 @@ impl Chat {
             .filter(|s| s.about.standing == Standing::Archived);
         let items: Vec<_> = away
             .map(|s| {
+                if let Some(w) = &s.about.went {
+                    let hint = format!("moved to {}", plain(&w.to));
+                    let pick = CarryPick::Gone {
+                        session: s.id.clone(),
+                        title: s.title.clone(),
+                        to: w.to.clone(),
+                    };
+                    return Item::new(title_of(s), hint, Pick::Carry(pick));
+                }
                 let back = Ask::Archive {
                     session: s.id.clone(),
                     title: format!("\"{}\"", title_of(s)),

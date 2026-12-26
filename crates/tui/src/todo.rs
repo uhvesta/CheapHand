@@ -493,6 +493,7 @@ impl Planner {
                 Effect::Beside(_)
                 | Effect::Elsewhere { .. }
                 | Effect::Machine(_)
+                | Effect::Carry(_)
                 | Effect::Pull(_)
                 | Effect::KindPrompt(_)
                 | Effect::Pair => c.flash("That is for your conversation. Esc goes back to it."),

@@ -798,7 +798,7 @@ impl Chat {
                 self.stands_in = None;
                 self.way_changes();
                 // An error may have said what to do.
-                if self.way.is_none() {
+                if self.way.is_none() && self.moves_to().is_none() {
                     self.note(if self.has_talk() {
                         "The session ended. Your next message goes on from here."
                     } else {
