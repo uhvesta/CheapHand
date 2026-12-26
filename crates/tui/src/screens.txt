@@ -895,7 +895,7 @@ Settings  type to search
   How a session begins                      Chat
   Look
   Colors                                    As the system
-  Show what the session and each turn took  Off
+  Show what the session and each turn took  On
   Long conversations
   Summarize long conversations              On
   Summarize once the context is this full   60%

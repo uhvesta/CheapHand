@@ -19,7 +19,8 @@ use crate::config::write_whole;
 pub struct Origin {
     /// The session it came from, or empty.
     pub from: String,
-    /// `fork`, `rewind`, `agent` for one that the agent of that session started, or the kind of a
+    /// `fork`, `rewind`, `agent` for one that the agent of that session started, `copilot` for a copy of
+    /// one of Copilot CLI, or the kind of a
     /// chat beside it, such as `side` or `intent`.
     pub how: String,
     /// The message it stops before, or empty for all of them.
@@ -29,7 +30,10 @@ pub struct Origin {
 impl Origin {
     /// Whether it is a chat beside a session, which is in no list of them.
     pub fn is_beside(&self) -> bool {
-        !matches!(self.how.as_str(), "" | "fork" | "rewind" | "agent")
+        !matches!(
+            self.how.as_str(),
+            "" | "fork" | "rewind" | "agent" | crate::elsewhere::FROM_CLI
+        )
     }
 }
 
