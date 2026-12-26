@@ -213,6 +213,12 @@ impl Ground {
         }
     }
 
+    /// Whether a command changes nothing, wherever it looks.
+    pub fn only_looks(&self, command: &str) -> bool {
+        let look = Look::default();
+        shell::only_looks(&shell::parse(command), self.here(&look, command))
+    }
+
     /// Whether the file is there for the model to read, wherever it lies.
     fn is_page(&self, path: &str) -> bool {
         shell::is_page(path, &self.kept) || shell::is_of_skill(path, &self.skills)

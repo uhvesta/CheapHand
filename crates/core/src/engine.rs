@@ -33,7 +33,7 @@ use self::writes::Writes;
 use crate::between::{Errand, ForItem, Word};
 use crate::config::{Config, Env, Stamp, expand_home, make_home};
 use crate::core::{
-    AgentSpec, Ask, Beside, Core, CoreOptions, Fx, JobSpec, Outgoing, intent_skill, load_own,
+    AgentSpec, Ask, Beside, Core, CoreOptions, Fx, JobSpec, Outgoing, Work, intent_skill, load_own,
     rules_of, tier_of,
 };
 use crate::elsewhere::{FROM_CLI, TOLD};
@@ -1203,8 +1203,12 @@ impl Engine {
             }
         }
         for spec in fx.jobs {
-            // The model's own commands wait until the files are copied.
-            if self.files.holds() && spec.runner == crate::core::Runner::Model {
+            // The model's own commands wait until the files are copied, but for those that change
+            // none.
+            if self.files.holds()
+                && spec.runner == crate::core::Runner::Model
+                && !self.only_looks(who, &spec)
+            {
                 self.held.push((who.to_owned(), spec));
             } else {
                 Box::pin(self.start_job(who, spec)).await;
@@ -1448,6 +1452,19 @@ impl Engine {
                 })),
             }
         });
+    }
+
+    /// Whether this changes no file, and comes after nothing that does and still waits.
+    fn only_looks(&self, who: &str, spec: &JobSpec) -> bool {
+        let looks = match &spec.work {
+            Work::Shell => {
+                let ground = self.core_of(who).map(|c| &c.ground);
+                !spec.background && ground.is_some_and(|g| g.only_looks(&spec.command))
+            }
+            Work::File(f) => !f.writes(),
+            Work::Custom { .. } => false,
+        };
+        looks && !self.held.iter().any(|h| h.0 == who)
     }
 
     fn core_of(&self, who: &str) -> Option<&Core> {

@@ -1966,3 +1966,40 @@ async fn what_was_said_is_there_where_the_folder_cant_be_entered() {
         .await;
     s.close().await;
 }
+
+/// The first copy of a big project takes seconds. Going back needs it only where something changes.
+#[tokio::test]
+async fn what_only_looks_does_not_wait_for_the_copy_of_the_files() {
+    let mut w = world!(Script::new([
+        says("Hi."),
+        bash("cat work.txt"),
+        call("read", json!({"path": "work.txt"})),
+        bash("echo new > work.txt; echo wrote"),
+        says("Done."),
+    ]));
+    w.set("profile", json!("lean"));
+    w.write("work/work.txt", "old");
+    let mut s = w.open().await;
+    s.turn("hi").await;
+    // Whoever copies holds this lock, so none is made until it is let go of.
+    let dir = std::fs::read_dir(w.path("home/snapshots"));
+    let dir = dir.unwrap().next().unwrap().unwrap().path();
+    let lock = std::fs::File::create(dir.join("cheaphand.lock")).unwrap();
+    lock.lock().unwrap();
+    s.say("go");
+    let is_end = |e: &Event| matches!(e, Event::ToolEnd { .. });
+    s.until(is_end).await;
+    s.until(is_end).await;
+    let ends = tool_ends(&s);
+    assert!(ends.iter().all(|t| t.contains("old")), "{}", s.told());
+    let is_write = |e: &Event| matches!(e, Event::ToolStart { args, .. } if args.contains("echo"));
+    s.until(is_write).await;
+    assert_eq!(w.read("work/work.txt"), "old");
+    lock.unlock().unwrap();
+    let changed = s.until(|e| matches!(e, Event::Changed { .. })).await;
+    let Event::Changed { files, .. } = changed.event else {
+        unreachable!()
+    };
+    assert_eq!((files.len(), &*files[0].path), (1, "work.txt"));
+    assert_eq!(w.read("work/work.txt"), "new\n");
+}
