@@ -4,7 +4,7 @@
 use cheaphand_protocol::{Event, Happened, IntentState};
 use cheaphand_view::pair::Pairing;
 use cheaphand_view::{Ask, Body, Chat, Effect, Intent, Side, Wanted};
-use crossterm::event::{KeyCode, KeyEvent, MouseEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent};
 use ratatui_core::buffer::{Buffer, Cell};
 use ratatui_core::layout::{Position, Rect};
 use serde_json::Value;
@@ -376,12 +376,14 @@ impl Both {
     }
 
     pub fn key(&mut self, k: KeyEvent) -> Act {
-        if k.code == KeyCode::Esc && self.at_side && self.has_side() {
+        // As in other programs Ctrl-C closes it too, rather than leave with one press more.
+        let breaks = k.code == KeyCode::Char('c') && k.modifiers == KeyModifiers::CONTROL;
+        if (breaks || k.code == KeyCode::Esc) && self.at_side && self.has_side() {
             let of_agent = self.agents.is_open();
             let s = self.front();
             let c = &s.chat;
-            // A sub-agent works on while nobody looks.
-            let idle = of_agent || !c.busy && c.questions.is_empty();
+            // A sub-agent works on while nobody looks. Ctrl-C is there to stop it.
+            let idle = of_agent && !breaks || !c.busy && !c.runs_own() && c.questions.is_empty();
             let idle = idle && c.menu.is_none() && !c.amends();
             let idle = idle && !s.shows_keys && c.opened_paste().is_none();
             if idle && s.editor.is_empty() && s.cursor.is_none() {
@@ -995,7 +997,7 @@ mod tests {
     }
 
     #[test]
-    fn a_chat_beside_the_session_can_be_left_with_the_program() {
+    fn a_break_closes_the_chat_beside_the_session_before_the_program_is_left() {
         let mut c = Chat::new("/w", "/", OpenSession::default());
         c.open("");
         let mut b = Both::new(Screen::new(c, Theme::plain()));
@@ -1009,6 +1011,13 @@ mod tests {
             let all = b.effects();
             all.iter().any(|(_, e)| matches!(e, Effect::Leave(_)))
         };
+        // What is written there goes first.
+        b.front().paste("x");
+        b.effects();
+        b.key(key);
+        assert!(b.at_side && !leaves(&mut b));
+        b.key(key);
+        assert!(!b.at_side && !b.main.chat.warned() && !leaves(&mut b));
         b.key(key);
         assert!(!leaves(&mut b));
         b.key(key);
