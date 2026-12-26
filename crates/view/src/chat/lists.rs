@@ -91,6 +91,10 @@ fn rule_of(text: &str, is_server: impl Fn(&str) -> bool) -> Result<String, &'sta
     if is_rule || of_server {
         return Ok(text.to_owned());
     }
+    // A command of the same name is written with a star.
+    if is_server(text) {
+        return Ok(format!("{text}/*"));
+    }
     let begins = begins(text)?;
     Ok(match begins.trim_end_matches([' ', '*', ':']) {
         // A star alone would be every command there is.

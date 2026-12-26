@@ -149,6 +149,7 @@ pub(super) fn plain_rule(rule: &str) -> String {
         };
     }
     match rule.split_once('/') {
+        Some((server, "*")) => format!("the tools of {server}"),
         Some((server, tool)) => format!("{tool} of {server}"),
         None => rule.to_owned(),
     }

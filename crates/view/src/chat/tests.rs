@@ -2214,6 +2214,22 @@ fn a_word_after_allow_is_a_mode_and_the_rest_a_command() {
             (&json!(rule), &json!(keep))
         );
     }
+    // The name of a server is that, and not a command.
+    t.on(Event::Mcp {
+        list: vec![McpServer {
+            name: "db".into(),
+            ..McpServer::default()
+        }],
+        off: false,
+    });
+    for (line, rule) in [
+        ("/deny db", "db/*"),
+        ("/deny db/drop", "db/drop"),
+        ("/deny db *", "bash(db:*)"),
+        ("/deny dbs", "bash(dbs:*)"),
+    ] {
+        assert_eq!(t.say(line)[0].1["rule"], rule, "{line}");
+    }
     // None of these would ever fit a command.
     for line in [
         "/allow a && b",
