@@ -12,6 +12,17 @@ use serde_json::json;
 
 const SHOP: &str = "/home/me/shop";
 
+/// The keys with Cmd on a Mac, and with Ctrl elsewhere.
+macro_rules! with {
+    ($key:literal) => {
+        if cfg!(target_os = "macos") {
+            concat!("cmd-", $key)
+        } else {
+            concat!("ctrl-", $key)
+        }
+    };
+}
+
 /// Has the agent of a session send a change for review.
 fn send_in(s: &mut SessionEntry, title: &str, branch: &str, looked: bool) {
     let id = s.about.sent(
@@ -124,20 +135,22 @@ fn a_page_is_found_as_it_was_left() {
 fn keys_go_from_line_to_line_and_back() {
     let mut s = shop(1280., 800., "light");
     let shows = |s: &Scene| s.asked("review.read").last().cloned();
-    s.press("ctrl-alt-down");
+    s.press(with!("alt-down"));
     assert_eq!(shows(&s), Some(json!({"session": S, "id": 2})));
-    s.press("ctrl-alt-down");
+    s.press(with!("alt-down"));
     assert_eq!(shows(&s), Some(json!({"session": S, "id": 1})));
     assert!(s.has_page());
     // Back and forth between the last two.
-    s.press("ctrl-alt-left");
+    s.press(with!("alt-left"));
     assert_eq!(shows(&s), Some(json!({"session": S, "id": 2})));
-    s.press("ctrl-alt-left");
+    s.press(with!("alt-left"));
     assert_eq!(shows(&s), Some(json!({"session": S, "id": 1})));
-    s.press("ctrl-alt-up ctrl-alt-up");
+    s.press(with!("alt-up"));
+    s.press(with!("alt-up"));
     assert!(!s.has_page(), "the session is over its first line");
     // The tree has them all for its keys.
-    s.press("ctrl-0 down down enter");
+    s.press(with!("0"));
+    s.press("down down enter");
     assert_eq!(shows(&s), Some(json!({"session": S, "id": 1})));
 }
 
@@ -152,7 +165,7 @@ fn a_review_of_another_session_opens_with_that() {
     assert!(s.has_page());
     s.check("snap-5-other");
     // By its title it is found too, also one that shows nowhere.
-    s.press("ctrl-k");
+    s.press(with!("k"));
     s.write("split the");
     s.calm();
     s.check("snap-6-found");
@@ -168,7 +181,8 @@ fn one_that_is_done_with_leaves_the_list() {
     s.point(x, y);
     s.calm();
     s.check("snap-7-dark");
-    s.press("ctrl-0 down down a");
+    s.press(with!("0"));
+    s.press("down down a");
     let last = s.asked("about.change").last().cloned();
     let done = json!({"session": S, "change": {"do": "dealt", "id": 1, "on": true}});
     assert_eq!(last, Some(done));
