@@ -429,7 +429,7 @@ impl Core {
             // The session is open; it only can't say which model it has.
             Ask::ModelNow => self.told(Ask::ModelNow, &Value::Null, now, fx),
             Ask::History => {
-                self.cant_open(&why, fx);
+                self.cant_open(why, fx);
                 fx.events.push(Event::Stopped);
             }
             Ask::Send => {
