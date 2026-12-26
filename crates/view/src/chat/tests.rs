@@ -517,17 +517,18 @@ fn skills_stand_where_they_are_seen() {
 #[test]
 fn never_asking_again_goes_beyond_a_folder_of_its_own() {
     for (space, keep, about) in [
-        (true, "user", "in every session, from now on"),
-        (false, "project", "in ~/shop, from now on"),
+        (true, "user", "always in every session"),
+        (false, "project", "always in ~/shop"),
     ] {
         let mut t = T::new();
         t.0.folder.space = space;
         t.permission("q");
         t.0.now += 1000;
         let choices = t.0.questions[0].choices(&t.0.covers());
-        assert_eq!(choices[2].about, about);
+        assert_eq!(choices[1].scopes[1], about);
         t.asks();
-        assert!(t.0.answer_key('p'));
+        t.0.set_scope(1, 1);
+        assert!(t.0.answer_key('2'));
         let told = t.asks().pop().unwrap();
         assert_eq!(
             (&told.1["keep"], &told.1["decision"]),
