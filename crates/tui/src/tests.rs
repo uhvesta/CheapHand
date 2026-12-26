@@ -490,6 +490,41 @@ fn a_question_of_the_models() {
 }
 
 #[test]
+fn the_marks_in_a_question_are_what_they_mean() {
+    let choice = |label: &str, about: &str| Choice {
+        label: label.into(),
+        about: about.into(),
+    };
+    let mut t = T::new();
+    t.on(Event::Question {
+        id: "q".into(),
+        text: "Which **tests** should `make` run?\n- the _fast_ ones\n- all\n\nTake\nyour time."
+            .into(),
+        choices: vec![
+            choice("**Fast**", "in `a/`"),
+            choice("Only **/*.rs", ""),
+            choice("1. first", "# 1"),
+        ],
+    });
+    let seen = t.rows().join("\n");
+    for l in [
+        "  Which tests should make run?",
+        "  • the fast ones",
+        "  Take\n",
+        "  your time.",
+        "› 1. Fast            in a/",
+        "  2. Only **/*.rs",
+        "  3. 1. first        # 1",
+        "  4. Something else  in your own words",
+    ] {
+        assert!(seen.contains(l), "{l}: {seen}");
+    }
+    t.s.chat.now += 1000;
+    t.press(KeyCode::Enter);
+    assert_eq!(t.asked.last().unwrap().1["text"], "**Fast**");
+}
+
+#[test]
 fn modes_goals_and_the_queue_are_in_view() {
     let mut t = T::new();
     t.all([
