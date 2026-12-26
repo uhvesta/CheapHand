@@ -149,6 +149,8 @@ pub(crate) struct Planner {
     /// Ctrl-X was pressed, and the next key says what for.
     begun: bool,
     says: Option<(String, u64)>,
+    /// What keeps the server from being asked anything.
+    away: Option<String>,
     /// The first line in view, and whether the chosen one has to be.
     from: usize,
     follow: bool,
@@ -199,6 +201,7 @@ impl Planner {
             all_keys: false,
             begun: false,
             says: None,
+            away: None,
             from: 0,
             follow: true,
             down: 0,
@@ -622,6 +625,10 @@ impl Planner {
         self.begin(&mut both.main);
         if self.is_open() {
             both.hide_questions();
+        }
+        self.away = both.main.away();
+        if let Some(t) = &mut self.talk {
+            t.screen.chat.cut.clone_from(&both.main.chat.cut);
         }
         self.do_effects();
         if let Some(t) = &mut self.talk

@@ -183,6 +183,22 @@ impl Screen {
         }
     }
 
+    /// What keeps the server from being asked anything.
+    pub(crate) fn away(&self) -> Option<String> {
+        let c = &self.chat;
+        let Some(why) = &c.cut else {
+            return c.gone.then(|| "The server is gone".to_owned());
+        };
+        let why = why.trim_end_matches('.');
+        Some(if c.host.is_empty() {
+            why.to_owned()
+        } else if why.is_empty() {
+            format!("Connecting to {} again", c.host)
+        } else {
+            format!("Connecting to {} again: {why}", c.host)
+        })
+    }
+
     /// What goes on, and whether that has the line to itself.
     fn state(&self) -> (Option<(String, Look)>, bool) {
         let c = &self.chat;
@@ -193,19 +209,8 @@ impl Screen {
         if c.warned() {
             return (Some(("Ctrl-C again leaves".into(), WARN)), true);
         }
-        if let Some(why) = &c.cut {
-            let why = why.trim_end_matches('.');
-            let text = if c.host.is_empty() {
-                why.to_owned()
-            } else if why.is_empty() {
-                format!("Connecting to {} again", c.host)
-            } else {
-                format!("Connecting to {} again: {why}", c.host)
-            };
+        if let Some(text) = self.away() {
             return (Some((text, WARN)), true);
-        }
-        if c.gone {
-            return (Some(("The server is gone".into(), WARN)), true);
         }
         if let Some(t) = c.flashed() {
             return (Some((t.into(), ACCENT)), true);

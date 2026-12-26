@@ -317,7 +317,8 @@ impl Planner {
         {
             below.take(p, 0);
         }
-        let says = self.saying().map(|s| fit(s, width.saturating_sub(4)));
+        let says = self.saying().or(self.away.as_deref());
+        let says = says.map(|s| fit(s, width.saturating_sub(4)));
         below
             .lines
             .push(Line::of(format!("  {}", says.unwrap_or_default()), WARN));

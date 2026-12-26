@@ -1148,8 +1148,16 @@ fn it_goes_on_after_the_connection_was_lost() {
     for method in ["intents.get", "session.list", "session.open"] {
         assert!(again.contains(&method), "{again:?}");
     }
-    // A chat that was left before it was there is left once it is.
+    // As long as there is none, nothing looks as if it was done.
+    t.both.main.chat.cut = Some("The server can't be started.".into());
+    t.serve();
+    assert!(t.has("The server can't be started"), "{:?}", t.rows());
     t.press(KeyCode::Esc);
+    assert!(t.has("The server can't be started"), "{:?}", t.rows());
+    t.both.main.chat.cut = None;
+    t.serve();
+    assert!(!t.has("The server can't be started"));
+    // A chat that was left before it was there is left once it is.
     t.press(KeyCode::Enter);
     let open = To::Talk(1, Ask::Open(Box::default()));
     t.p.answered(open, Ok(json!({"session": "late"})));
