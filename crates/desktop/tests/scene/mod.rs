@@ -15,8 +15,8 @@ use cheaphand_desktop::shell::{Shell, bind_keys};
 use cheaphand_desktop::world::{Desktop, Link, Server, World};
 use cheaphand_protocol::{
     About, AboutChange, AgentMode, Attachment, AttachmentKind, Event, FileChange, Happened,
-    NoteChange, OpenSession, Permissions, Said, SessionEntry, SettingKind, SettingView,
-    SettingsView, Standing, Stands, Thread,
+    ItemChange, NoteChange, OpenSession, Permissions, Said, SessionEntry, SettingKind, SettingView,
+    SettingsView, Standing, Stands, Thread, Todo, item_named,
 };
 use cheaphand_view::Notice;
 use gpui::base::{Root, ScrollbarMotion, Theme};
@@ -72,6 +72,7 @@ pub struct Outside {
     pub names: Mutex<serde_json::Map<String, Value>>,
     /// Why nothing about comments is done.
     pub refuses: Mutex<String>,
+    pub todo: Mutex<Todo>,
     tell: Mutex<Option<Sender<Action>>>,
     now: AtomicU64,
     opened: AtomicU64,
@@ -80,6 +81,14 @@ pub struct Outside {
 impl Outside {
     fn answer(&self, method: &str, params: &Value) -> Value {
         match method {
+            "session.open" if params["item"].is_u64() => {
+                json!({"session": format!("work-{}", params["item"])})
+            }
+            "session.open"
+                if item_named(params["beside"].as_str().unwrap_or_default()).is_some() =>
+            {
+                json!({"session": format!("plan-{}", params["beside"].as_str().unwrap())})
+            }
             "session.open" => {
                 let resume = params["resume"].as_str().unwrap_or_default();
                 let id = if resume.is_empty() {
@@ -88,6 +97,23 @@ impl Outside {
                     resume.to_owned()
                 };
                 json!({"session": id})
+            }
+            "todo.get" => serde_json::to_value(&*whole(&self.todo)).unwrap(),
+            "todo.add" => {
+                let new = serde_json::from_value(params.clone()).unwrap();
+                json!({"id": whole(&self.todo).add(new, NOW).unwrap()})
+            }
+            "todo.run" => {
+                let mut todo = whole(&self.todo);
+                todo.run = params["on"].as_bool().unwrap_or(todo.run);
+                todo.at_once = params["at_once"].as_u64().unwrap_or(todo.at_once);
+                json!({})
+            }
+            "session.reply" | "session.answer" => {
+                whole(&self.todo)
+                    .inbox
+                    .retain(|w| params["id"] != w.why.id.as_str());
+                json!({})
             }
             "session.list" if params["beside"].is_string() => {
                 json!({"sessions": *whole(&self.chats)})
@@ -283,7 +309,15 @@ impl Server for Seen {
     fn call(&self, machine: &str, method: &str, params: Value) -> BoxFuture<Result<Value, String>> {
         whole(&self.sent).push((machine.to_owned(), method.to_owned()));
         let why = whole(&self.refuses).clone();
-        let answer = if method.starts_with("notes.") && !why.is_empty() {
+        let answer = if method == "todo.change" {
+            let change = serde_json::from_value(params["change"].clone()).unwrap();
+            let id = params["id"].as_u64().unwrap();
+            let mut todo = whole(&self.todo);
+            if matches!(change, ItemChange::Agree | ItemChange::NotYet { .. }) {
+                todo.inbox.retain(|w| w.item != id);
+            }
+            todo.change(id, change, NOW).map(|()| json!({}))
+        } else if method.starts_with("notes.") && !why.is_empty() {
             Err(why)
         } else {
             let mut v = self.0.answer(method, &params);
@@ -919,6 +953,17 @@ impl Scene {
         (130., 94. + at as f32 * 28. + 14.)
     }
 
+    /// The item that is chosen in the todo tree.
+    pub fn item_at(&mut self) -> u64 {
+        let shell = self.shell.clone();
+        self.cx.update(|cx| shell.read(cx).item_at().0)
+    }
+
+    pub fn items_shown(&mut self) -> usize {
+        let shell = self.shell.clone();
+        self.cx.update(|cx| shell.read(cx).item_at().1)
+    }
+
     pub fn has_row(&mut self, title: &str) -> bool {
         let shell = self.shell.clone();
         let at = self.cx.update(|cx| shell.read(cx).row_of(title));
@@ -993,6 +1038,12 @@ impl Scene {
     /// There are these chats beside the session.
     pub fn set_chats(&mut self, chats: Vec<SessionEntry>) {
         *whole(&self.outside.chats) = chats;
+    }
+
+    /// The server has this todo tree.
+    pub fn set_todo(&mut self, todo: Todo) {
+        *whole(&self.outside.todo) = todo;
+        self.happened("", Event::Todo.into());
     }
 
     pub fn set_sessions(&mut self, sessions: Vec<SessionEntry>) {
