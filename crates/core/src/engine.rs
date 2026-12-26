@@ -1490,7 +1490,7 @@ async fn ask(client: &Client, method: &str, params: Value) -> Result<Value, Stri
 }
 
 /// A conversation as the runtime tells it takes many times its size for a moment, in small pieces,
-/// and the C library of Linux keeps that for good unless it is asked.
+/// and the C library, that of Linux above all, keeps that for good unless it is asked.
 fn give_back() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     {
@@ -1499,6 +1499,14 @@ fn give_back() {
         }
         // SAFETY: it only gives pages back that hold nothing, and any thread may call it.
         unsafe { malloc_trim(0) };
+    }
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
+        }
+        // SAFETY: as above. No zone means all of them, and no goal as much as there is.
+        unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) };
     }
 }
 

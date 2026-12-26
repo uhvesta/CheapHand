@@ -52,8 +52,26 @@ fn ps(pid: u32, what: &str) -> String {
         .to_owned()
 }
 
+/// The memory of a process in kilobytes.
+#[cfg(not(target_os = "macos"))]
 fn memory(pid: u32) -> u64 {
     ps(pid, "rss=").parse().unwrap()
+}
+
+/// What Activity Monitor calls its memory. `ps` also counts what the process has given back and
+/// macOS hasn't needed yet, and the system's libraries, which every process shares.
+#[cfg(target_os = "macos")]
+fn memory(pid: u32) -> u64 {
+    unsafe extern "C" {
+        fn proc_pid_rusage(pid: i32, flavor: i32, buffer: *mut u64) -> i32;
+    }
+    // The first form of it, `rusage_info_v0`: an id of 16 bytes and ten numbers, of which the
+    // eighth is what the process takes.
+    let mut info = [0; 12];
+    // SAFETY: the buffer is as large as that form.
+    let failed = unsafe { proc_pid_rusage(pid.try_into().unwrap(), 0, info.as_mut_ptr()) };
+    assert_eq!(failed, 0, "no word on the memory of {pid}");
+    info[9] / 1024
 }
 
 /// How long the process has kept a processor busy so far.
