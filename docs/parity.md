@@ -92,7 +92,7 @@ Everything the documentation of GitHub Copilot CLI (1.0.129) and Claude Code (2.
 | Files with `@`, commands with `!`, history, editor, pictures | Yes | The model looks at pictures too, when a command names one in its output |
 | Long pastes as one pill | Yes | `paste_pill` |
 | Vim keys | Yes | `editor_mode: vim` |
-| Light, dark, colorblind, no colors | Yes | `theme`, `colorblind`, `NO_COLOR` |
+| Light, dark, colorblind, no colors | Yes | `theme`, `background`, `colorblind`, `NO_COLOR` |
 | Status line of your own | Yes | `status_command` |
 | Notifications | Yes | In the terminal, in cmux, by a command of yours |
 | Themes to edit, keys to rebind, banners, mascots, tips, voice | No | They make a program bigger and a task no better |

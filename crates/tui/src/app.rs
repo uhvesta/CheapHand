@@ -3,7 +3,7 @@
 use std::future::{pending, poll_fn};
 use std::io::{self, BufWriter, Stdout, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::task::Poll;
 use std::time::Duration;
 
@@ -64,6 +64,8 @@ pub struct Start {
     pub message: String,
     /// `dark` or `light`; anything else goes by the terminal's background.
     pub theme: String,
+    /// It has a background of its own, and not the terminal's.
+    pub own_ground: bool,
     /// Blue and orange in place of green and red.
     pub colorblind: bool,
 }
@@ -92,9 +94,48 @@ const FRAME: Duration = Duration::from_millis(16);
 const SHARE: u32 = 5;
 /// How often what moves is drawn while nothing happens.
 const TICK: Duration = Duration::from_millis(120);
+
+/// The background and the color of text that the terminal is given while the window is open.
+static GIVEN: Mutex<Option<Backdrop>> = Mutex::new(None);
+
+/// Gives the terminal other colors behind its text and for it, or its own again. So nothing stays
+/// of another color at the edges, or where it draws before the window does.
+fn give(new: Option<Backdrop>) -> io::Result<()> {
+    let mut given = GIVEN.lock().unwrap_or_else(PoisonError::into_inner);
+    let was = std::mem::replace(&mut *given, new);
+    match new {
+        _ if was == new => Ok(()),
+        Some(b) => put_colors(b),
+        None => take_colors(),
+    }
+}
+
+fn put_colors(b: Backdrop) -> io::Result<()> {
+    let hex = |(r, g, b): (u8, u8, u8)| format!("#{r:02x}{g:02x}{b:02x}");
+    let mut out = io::stdout();
+    write!(
+        out,
+        "\x1b]11;{}\x1b\\\x1b]10;{}\x1b\\",
+        hex(b.ground),
+        hex(b.text)
+    )?;
+    out.flush()
+}
+
+fn take_colors() -> io::Result<()> {
+    let mut out = io::stdout();
+    out.write_all(b"\x1b]111\x1b\\\x1b]110\x1b\\")?;
+    out.flush()
+}
+
+fn given() -> Option<Backdrop> {
+    *GIVEN.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Makes the terminal the window's.
 fn enter() -> io::Result<()> {
     enable_raw_mode()?;
+    given().map_or(Ok(()), put_colors)?;
     execute!(
         io::stdout(),
         EnterAlternateScreen,
@@ -109,6 +150,7 @@ fn enter() -> io::Result<()> {
 
 /// Gives the terminal back as it was.
 fn leave() -> io::Result<()> {
+    given().map_or(Ok(()), |_| take_colors())?;
     execute!(
         io::stdout(),
         PopKeyboardEnhancementFlags,
@@ -150,7 +192,7 @@ impl Held {
             let _ = leave();
             before(why);
         }));
-        enter()?;
+        enter().inspect_err(|_| drop(leave()))?;
         Ok(Self)
     }
 }
@@ -174,7 +216,8 @@ fn backdrop() -> Option<Backdrop> {
     })
 }
 
-fn theme_of(name: &str, colorblind: bool, background: Option<Backdrop>) -> Theme {
+/// `own` says that the window has a background of its own, where the terminal can show one.
+fn theme_of(name: &str, own: bool, colorblind: bool, background: Option<Backdrop>) -> Theme {
     if clipboard::set("NO_COLOR") {
         return Theme::plain();
     }
@@ -190,8 +233,11 @@ fn theme_of(name: &str, colorblind: bool, background: Option<Backdrop>) -> Theme
     } else {
         Theme::dark(exact)
     };
+    // One that shows few colors and didn't say what it has may not take another.
+    let own = own && (exact || background.is_some() || matches!(name, "dark" | "light"));
     // Colors that were picked by hand may be for another background than the one that was told.
     let theme = match background.filter(|b| b.is_light() == light) {
+        _ if own => theme.own(light, exact),
         Some(b) => theme.over(b, exact),
         None => theme,
     };
@@ -252,9 +298,10 @@ pub struct Left {
 /// Shows the window until the user leaves. Gives the session if it is worth going on with.
 pub async fn run(mut st: Start) -> Result<Option<Left>, CantShow> {
     let plain = clipboard::set("NO_COLOR");
-    let known = plain || matches!(st.theme.as_str(), "dark" | "light");
+    let known = plain || (st.own_ground && matches!(st.theme.as_str(), "dark" | "light"));
     let background = if known { None } else { backdrop() };
-    let theme = theme_of(&st.theme, st.colorblind, background);
+    let theme = theme_of(&st.theme, st.own_ground, st.colorblind, background);
+    give(theme.backdrop())?;
     let mut chat = Chat::new(&st.cwd, &st.user_home, st.opening.clone());
     chat.host = st.place.name();
     let said = history_of(&st.home, &mut chat);
@@ -686,7 +733,10 @@ impl App {
     fn recolor(&mut self) {
         let c = &self.both.main.chat;
         let (name, colorblind) = (c.setting("theme"), c.setting("colorblind") == "true");
-        if name.is_empty() || (name == self.st.theme && colorblind == self.st.colorblind) {
+        let own = c.setting("background") != "terminal";
+        let st = &self.st;
+        let same = own == st.own_ground && colorblind == st.colorblind;
+        if name.is_empty() || (name == st.theme && same) {
             return;
         }
         // Where the terminal wasn't asked, the colors stay as they are.
@@ -695,7 +745,10 @@ impl App {
         }
         name.clone_into(&mut self.st.theme);
         self.st.colorblind = colorblind;
-        let theme = theme_of(&self.st.theme, colorblind, self.background);
+        self.st.own_ground = own;
+        let theme = theme_of(&self.st.theme, own, colorblind, self.background);
+        // One that takes no other colors has the ones it had.
+        let _ = give(theme.backdrop());
         self.both.recolor(&theme);
         self.todo.recolor(&theme);
     }
@@ -764,6 +817,7 @@ impl App {
             if machines.asks() {
                 at = machines.draw(f.buffer_mut(), &screen.main.theme);
             }
+            screen.main.theme.fill(f.buffer_mut());
             if let Some(at) = at {
                 f.set_cursor_position(at);
             }

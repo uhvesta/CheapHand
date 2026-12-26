@@ -79,7 +79,7 @@ pub struct Part {
 }
 
 /// The settings that are a window's, and not those of the machine that a session is on.
-pub const LOOKS: [&str; 2] = ["theme", "colorblind"];
+pub const LOOKS: [&str; 3] = ["theme", "background", "colorblind"];
 
 /// What runs without asking, in the words that are used for it everywhere.
 pub const fn runs(p: Permissions) -> &'static str {
@@ -153,6 +153,15 @@ const FEW: &[(&str, &[Said])] = &[
                     ("auto", "As the system"),
                     ("light", "Light"),
                     ("dark", "Dark"),
+                ],
+            ),
+            (
+                "background",
+                "Background in the terminal",
+                "",
+                &[
+                    ("cheaphand", "CheapHand's own"),
+                    ("terminal", "The terminal's"),
                 ],
             ),
             (
