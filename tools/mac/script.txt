@@ -9,3 +9,24 @@ wait 5
 type y
 wait 5
 shot pictures/21-answer.png
+click 700 137
+wait 1
+shot pictures/22-opened.png
+click 700 260
+wait 1
+shot pictures/23-clicked.png
+click 700 137
+wait 1
+clear
+click 380 260 2
+wait 1
+shot pictures/24-two-clicks.png
+key cmd+c
+copied two clicks in what is open
+click 700 260
+wait 1
+shot pictures/25-mark-gone.png
+drag 380 240 600 300
+shot pictures/26-drag.png
+key cmd+c
+copied drag in what is open
