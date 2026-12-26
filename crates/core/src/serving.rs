@@ -319,8 +319,8 @@ type Places = Vec<(Same, Weak<Place>)>;
 #[derive(Clone, Default)]
 pub(crate) struct Shared {
     places: Arc<Turns<Places>>,
-    /// Those that were started once to see what they have.
-    looked: Arc<Mutex<HashSet<PathBuf>>>,
+    /// Those that were started once to see what they have, with how one is that didn't start.
+    looked: Arc<Mutex<HashMap<PathBuf, Value>>>,
     closing: Arc<watch::Sender<usize>>,
 }
 
@@ -517,6 +517,9 @@ impl Serving {
             Err(why) => ("failed", why.as_str()),
         };
         let is = json!({"serverName": s.name, "status": status, "error": error});
+        let bad = started.is_err().then(|| is.clone());
+        held(&self.home.runtimes.shared.looked)
+            .insert(s.file().to_owned(), bad.unwrap_or_default());
         if stays || started.is_err() {
             (self.tell)(News::Is(is));
         }
@@ -554,13 +557,25 @@ impl Serving {
         place.ask("mcp.oauth.login", params).await
     }
 
-    /// Sees what those have that never ran, by starting each once. One session does that for all.
+    /// Sees what those have that never ran, by starting each once. One session does that for all, and
+    /// the others hear from it how one is that didn't start.
     pub async fn look(self: Arc<Self>, off: impl Fn(&str) -> bool) {
         let looked = &self.home.runtimes.shared.looked;
         let new = |one: &&Arc<One>| {
             let s = one.server();
             let known = s.is_known() || s.setup.is_null() || s.runs == Runs::Session;
-            !known && !off(&s.name) && held(looked).insert(s.file().to_owned())
+            if known || off(&s.name) {
+                return false;
+            }
+            let before = held(looked).insert(s.file().to_owned(), Value::Null);
+            let Some(mut is) = before else { return true };
+            held(looked).insert(s.file().to_owned(), is.clone());
+            if !is.is_null() {
+                is["serverName"] = json!(s.name);
+                is["before"] = json!(true);
+                (self.tell)(News::Is(is));
+            }
+            false
         };
         let mut looks = self.looks.lock().await;
         for one in self.all.iter().filter(new) {

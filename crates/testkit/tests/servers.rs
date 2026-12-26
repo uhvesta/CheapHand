@@ -595,6 +595,28 @@ async fn one_that_wants_a_sign_in_is_left_alone() {
     assert!(!w.read("home/config.json").contains("disabled"));
 }
 
+/// Every session shows how one is that doesn't start, and the first one says it.
+#[tokio::test]
+async fn one_that_fails_does_so_in_every_session() {
+    let mut w = world!(Script::default());
+    let broken = json!({"command": "sh", "args": ["-c", "echo no such file >&2; exit 3"]});
+    w.set("mcp_servers", json!({"broken": broken}));
+    let runtimes = Runtimes::default();
+    let begin = || Start {
+        runtimes: runtimes.clone(),
+        ..w.begin()
+    };
+    let mut a = w.open_with(begin()).await;
+    until_it_is(&mut a, "broken", "failed").await;
+    let mut b = w.open_with(begin()).await;
+    until_it_is(&mut b, "broken", "failed").await;
+    let (list, _) = servers(&mut b).await;
+    assert!(!list[0].error.is_empty(), "{list:?}");
+    assert_eq!((notes(&a).len(), notes(&b).len()), (1, 0));
+    a.close().await;
+    b.close().await;
+}
+
 /// The model is in the middle of its work with it.
 #[tokio::test]
 async fn a_call_to_one_that_was_turned_off_does_nothing() {

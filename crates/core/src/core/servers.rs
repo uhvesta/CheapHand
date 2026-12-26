@@ -179,13 +179,10 @@ impl Core {
         };
         data.text("status").clone_into(&mut t.status);
         error.clone_into(&mut t.error);
-        if self
-            .servers
-            .told
-            .insert(name.to_owned(), text.clone())
-            .as_ref()
-            != Some(&text)
-        {
+        // An earlier session told it.
+        let before = data["before"].as_bool() == Some(true);
+        let told = self.servers.told.insert(name.to_owned(), text.clone());
+        if !before && told.as_ref() != Some(&text) {
             fx.note(text);
         }
     }
