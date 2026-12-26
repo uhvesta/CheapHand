@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use cheaphand_client::{Client, Events, Far, Host, NoServer, Own, Place, join};
 use cheaphand_core::{Config, Env, describe_settings, make_home, set_setting};
-use cheaphand_protocol::{OpenSession, SettingsView};
+use cheaphand_protocol::{OpenSession, SessionEntry, SettingsView};
 use serde_json::json;
 
 use crate::args::Task;
@@ -62,7 +62,8 @@ async fn session_of(
         Some(s) if named.is_empty() => s.cwd.clone(),
         _ => far.folder(named),
     };
-    let last = all.iter().find(|s| s.cwd == cwd && !s.left);
+    let goes_on = |s: &&SessionEntry| s.cwd == cwd && !s.left && s.about.went.is_none();
+    let last = all.iter().find(goes_on);
     match last {
         Some(s) if t.go_on => Ok((s.id.clone(), cwd)),
         None if t.go_on => Err(Stop::usage(format!(

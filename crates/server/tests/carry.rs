@@ -211,14 +211,14 @@ async fn a_session_goes_on_where_it_was_moved_to_and_comes_back() {
         ..OpenSession::default()
     };
     let why = r.client("").open(&again("")).await.unwrap_err().message;
-    assert!(why.contains("goes on on box"), "{why}");
+    assert!(why.contains("was moved to box"), "{why}");
     let back = json!({"session": id, "on": false});
     let why = r
         .client("")
         .call("session.archive", back)
         .await
         .unwrap_err();
-    assert!(why.message.contains("goes on on box"), "{}", why.message);
+    assert!(why.message.contains("was moved to box"), "{}", why.message);
 
     r.client("box").open(&again("box")).await.unwrap();
     r.until("box", |e| matches!(e, Event::Ready { .. })).await;
@@ -274,7 +274,7 @@ async fn one_at_work_waits_and_one_that_is_stopped_stays() {
         ..Take::default()
     };
     let h = r.fleet.weigh("", "box", take.clone()).await.unwrap();
-    assert_eq!(h.going.busy, [id.clone()]);
+    assert_eq!(h.going.busy, std::slice::from_ref(&id));
     let ask = json!({"take": h.take, "room": h.room, "sessions": [id]});
     let e = r.client("").call("move.pack", ask).await.unwrap_err();
     assert!(e.message.contains("at work"), "{e:?}");

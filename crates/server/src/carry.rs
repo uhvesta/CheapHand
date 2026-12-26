@@ -85,7 +85,7 @@ impl Hub {
             return Some(RpcError::failed(why));
         }
         let went = load_about(&self.s.home, session).went?;
-        let why = format!("The session goes on on {}, where it was moved to.", went.to);
+        let why = format!("The session was moved to {}, and goes on there.", went.to);
         Some(RpcError::failed(why))
     }
 

@@ -281,7 +281,7 @@ pub(crate) fn archive(
         return Err(RpcError::failed(format!("There is no session {id}.")));
     }
     if let Some(w) = t.get(id).and_then(|s| s.1.went.as_ref()).filter(|_| !on) {
-        let why = format!("The session goes on on {}, where it was moved to.", w.to);
+        let why = format!("The session was moved to {}, and goes on there.", w.to);
         return Err(RpcError::failed(why));
     }
     let family = t.family(id);
