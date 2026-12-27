@@ -58,3 +58,7 @@ pub const LONG: &str = ":long";
 
 /// The version of this program, the same for the server and every front end built with it.
 pub const VERSION: &str = "0.2.0";
+
+/// What [`VERSION`] is where somebody built it. Two builds of that may be different programs, and two
+/// of a release aren't, whatever system or package they were built for.
+pub const BY_HAND: &str = "0.2.0";

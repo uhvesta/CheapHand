@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use cheaphand_protocol::{
-    Command, FolderFiles, FolderInfo, Happened, OpenSession, Opened, PROTOCOL, RpcError,
+    BY_HAND, Command, FolderFiles, FolderInfo, Happened, OpenSession, Opened, PROTOCOL, RpcError,
     ServerInfo, SessionList, SettingsView, VERSION, request_line, socket_path,
 };
 use serde::de::DeserializeOwned;
@@ -234,6 +234,16 @@ pub fn build_of(path: &Path) -> String {
         .unwrap_or_default()
 }
 
+/// Whether a server is what `program` would start here: the very same file, or the same release. The
+/// desktop app brings a `cheaphand` of its own, which is another file than that of a terminal.
+pub fn is_same(server: &ServerInfo, program: &Path) -> bool {
+    same_as(server, program, VERSION)
+}
+
+fn same_as(server: &ServerInfo, program: &Path, version: &str) -> bool {
+    server.build == build_of(program) || version != BY_HAND && server.version == version
+}
+
 /// Connects to the server of this cheaphand folder. Where none runs, starts `program serve` in the
 /// background; it leaves by itself once nobody needs it. A server of another build is asked to
 /// make way, which it does unless a session is at work there. `log` takes what the server says.
@@ -260,7 +270,7 @@ async fn reach_as(
         };
         let info = info.unwrap_or_default();
         let known = info.protocol == PROTOCOL;
-        if known && (again || info.build == build_of(program)) {
+        if known && (again || is_same(&info, program)) {
             client.says = other_version(&info.version, true);
             return Ok((client, events));
         }
@@ -586,6 +596,24 @@ mod tests {
     }
 
     /// The desktop's window ends on a thread that is no part of the runtime.
+    #[test]
+    fn the_same_release_is_one_whatever_file_it_is_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let (one, other) = (dir.path().join("one"), dir.path().join("other"));
+        std::fs::write(&one, "for this Mac").unwrap();
+        std::fs::write(&other, "for both kinds of Mac").unwrap();
+        let server = |version: &str| ServerInfo {
+            version: version.into(),
+            build: build_of(&one),
+            ..ServerInfo::default()
+        };
+        assert!(same_as(&server(BY_HAND), &one, BY_HAND));
+        assert!(!same_as(&server(BY_HAND), &other, BY_HAND));
+        assert!(same_as(&server("0.2.7"), &other, "0.2.7"));
+        assert!(!same_as(&server("0.2.7"), &other, "0.2.8"));
+        assert!(!same_as(&server("0.2.7"), &other, BY_HAND));
+    }
+
     #[test]
     fn what_was_said_last_gets_there_whoever_waits() {
         use cheaphand_protocol::reply_line;

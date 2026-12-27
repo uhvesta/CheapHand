@@ -6,7 +6,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use cheaphand_client::{WHO, build_of, connect, copies, version_at};
+use cheaphand_client::{WHO, connect, copies, is_same, version_at};
 use cheaphand_core::text::{cut, tilde};
 use cheaphand_core::{
     Config, Env, Kit, SignIn, find_runtime, find_sign_in, home_dir, log_path, platform,
@@ -276,7 +276,7 @@ async fn server(r: &mut Report, home: &Path) {
     match info.unwrap_or_else(|_| Err(RpcError::failed("it takes too long"))) {
         Ok(i) => {
             r.ok(format!("server: {}, {} open", i.version, i.sessions));
-            if i.build != build_of(&program()) {
+            if !is_same(&i, &program()) {
                 r.hint(
                     "the server is of another build",
                     "It makes way once its sessions are done, or with cheaphand stop.",
