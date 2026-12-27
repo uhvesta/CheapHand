@@ -8,13 +8,12 @@ env:
   BAZEL: npx --yes @bazel/bazelisk@1.26.0
 jobs:
   app:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
       - run: |
-          npm install --prefix ~/rt --ignore-scripts --no-audit --no-fund @microsoft/copilot-sdk-darwin-arm64@2.0.16
-          HOMEBREW_NO_AUTO_UPDATE=1 brew install gnu-sed tmux
+          npm install --prefix ~/rt --ignore-scripts --no-audit --no-fund @microsoft/copilot-sdk-darwin-x64@2.0.16
           swiftc -O tools/mac/hands.swift -o hands
       - run: |
           rust=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
