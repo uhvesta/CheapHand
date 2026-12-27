@@ -289,9 +289,10 @@ impl Shell {
             })
         });
         if let Some(p) = self.panes.get_mut(&pane) {
-            p.hold();
             p.spans.borrow_mut().remove(&key);
-            if let Some(at) = at {
+            let stands = p.stands_for(key);
+            p.folds_back(key);
+            if let Some(at) = at.filter(|_| !stands) {
                 p.list.scroll_to(at);
             }
         }

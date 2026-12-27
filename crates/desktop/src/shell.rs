@@ -17,6 +17,7 @@ mod intents;
 mod kinds;
 mod line;
 mod machines;
+mod opened;
 mod pair;
 mod palette;
 mod panel;
@@ -737,8 +738,8 @@ impl Shell {
                 _ => None,
             }
         });
-        if let Some(p) = id.and_then(|id| self.panes.get(&id)) {
-            p.list.set_follow_mode(gpui::FollowMode::Tail);
+        if let Some(p) = id.and_then(|id| self.panes.get_mut(&id)) {
+            p.go_to_end();
         }
     }
 
@@ -813,6 +814,14 @@ impl Shell {
         self.panes
             .get(&id)
             .is_some_and(|p| p.list.is_following_tail())
+    }
+
+    /// Where the conversation ends in the window, for a test.
+    #[doc(hidden)]
+    pub fn view_bottom(&self) -> f32 {
+        let id = self.store.with_state(|d| d.in_view().id);
+        let pane = self.panes.get(&id);
+        pane.map_or(0., |p| f32::from(p.list.viewport_bounds().bottom()))
     }
 
     /// Whether the box over the window is there, for a test.

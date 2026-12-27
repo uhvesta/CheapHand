@@ -222,7 +222,10 @@ impl Screen {
                 'd' if self.editor.is_empty() => self.chat.leave(Leaving::Close),
                 'f' => self.chat.find(""),
                 'o' => self.show_all(),
-                't' => self.chat.turn_thoughts(self.whole),
+                't' => {
+                    self.opened.clear();
+                    self.chat.turn_thoughts(self.whole);
+                }
                 's' => self.set_aside(),
                 'x' => self.begun = true,
                 'p' => self.chat.next_permissions(),
@@ -267,7 +270,7 @@ impl Screen {
                 return Act::Nothing;
             }
             KeyCode::End if ctrl => {
-                self.up = 0;
+                self.go_to_end();
                 return Act::Nothing;
             }
             KeyCode::Char('p') if alt => {
@@ -469,7 +472,7 @@ impl Screen {
             (KeyCode::Down, Some(_)) => self.step(false),
             (KeyCode::Enter | KeyCode::Char(' '), Some(i)) => self.fold(i),
             (KeyCode::Esc, Some(_)) => self.cursor = None,
-            (KeyCode::End, _) if self.up > 0 => self.up = 0,
+            (KeyCode::End, _) if self.up > 0 => self.go_to_end(),
             (KeyCode::Home, _) if self.total > self.page => self.go_to_begin(),
             (KeyCode::Char('?'), _) if self.chat.questions.is_empty() && !self.vim.normal => {
                 self.shows_keys = true;
@@ -509,7 +512,7 @@ impl Screen {
     }
 
     fn submit(&mut self, queue: bool) {
-        self.up = 0;
+        self.go_to_end();
         self.cursor = None;
         self.vim = Vim::default();
         self.chat.submit(queue);
@@ -517,7 +520,7 @@ impl Screen {
 
     /// Sends what is typed and what waits now.
     fn force(&mut self) {
-        self.up = 0;
+        self.go_to_end();
         self.cursor = None;
         self.vim = Vim::default();
         self.chat.force();

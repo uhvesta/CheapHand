@@ -18,6 +18,7 @@ use crate::screen::Screen;
 use crate::theme::Theme;
 
 mod earlier;
+mod opened;
 mod pasted;
 
 const S: &str = "s1";
@@ -1452,14 +1453,14 @@ fn what_is_read_stays_in_view_while_more_comes() {
     t.press(KeyCode::End);
     t.row_with("More 4");
     assert_eq!(t.s.up, 0);
-    // Folding keeps the first line of what is folded in place.
+    // What is too long for the window begins at its top, and goes back to where it was.
     t.on(bash("a", "seq 40"));
     let out: Vec<_> = (1..=40).map(|i| i.to_string()).collect();
     t.on(end("a", true, &format!("{}\nexit 0", out.join("\n")), 1));
     let row = t.row_with("$ seq 40");
     t.click(4, row);
-    assert_eq!(t.row_with("$ seq 40"), row);
-    t.click(4, row);
+    assert_eq!(t.row_with("$ seq 40"), 0);
+    t.click(4, 0);
     assert_eq!(t.row_with("$ seq 40"), row);
 }
 

@@ -72,6 +72,10 @@ pub(crate) struct Screen {
     pub tapped: Tap,
     /// What the last click folded, from inside it.
     pub folded: Option<Folded>,
+    /// What the user opened since the window was scrolled last, the latest at the end.
+    pub(crate) opened: Vec<Opened>,
+    /// How far from the end the window was when it was drawn last.
+    stood: usize,
 
     pub input: Field,
     /// The keyboard is a Mac's, as far as that can be known.
@@ -111,6 +115,20 @@ pub(crate) struct Spot {
     key: u64,
     line: usize,
     of: usize,
+}
+
+/// Something that was opened, for which the window moves so that as much of it shows as can.
+pub(crate) struct Opened {
+    key: u64,
+    /// How many entries it is, where one line came apart into several.
+    n: usize,
+    /// How many lines it had when the window moved for it.
+    high: usize,
+    /// The window may have less room for it once that is drawn.
+    again: bool,
+    /// The first line in view before it was opened, and whether the window followed its end.
+    before: Option<Spot>,
+    followed: bool,
 }
 
 /// Whether the terminal is one of a Mac, also where this runs elsewhere and iTerm says so.
@@ -153,6 +171,8 @@ impl Screen {
             crept: 0,
             tapped: Tap::default(),
             folded: None,
+            opened: Vec::new(),
+            stood: 0,
             input: Field::default(),
             mac: on_a_mac(),
             asked: String::new(),
@@ -407,27 +427,125 @@ impl Screen {
         self.cursor = self.cursor.filter(|i| *i < entries.len());
     }
 
-    /// Opens or folds an entry, and keeps its first line where it is.
+    /// Opens an entry, and moves the window so that as much of it shows as can. Or folds one, and
+    /// has the window where it was before that was opened, or keeps its first line where it is.
     pub fn fold(&mut self, entry: usize) {
         if !self.chat.entries.get(entry).is_some_and(|e| e.folds()) {
             return;
         }
+        self.mind_scrolled();
+        let was_open = self.is_open(entry);
         // A sub-agent has a conversation of its own to show.
-        if !self.is_open(entry) && self.chat.open_agent(entry) {
+        if !was_open && self.chat.open_agent(entry) {
             return;
         }
         let (up, fresh) = (self.up, self.fresh);
         let (total, first) = (self.total, self.first_line_of(entry));
+        let n = self.chat.sharing(entry, self.whole);
+        let key = self.chat.entries[entry].key;
+        let new = Opened {
+            key,
+            n,
+            high: 0,
+            again: true,
+            before: self.spot(total.saturating_sub(up + self.page)),
+            followed: up == 0,
+        };
         self.chat.fold(entry, self.whole);
         self.selection = None;
         self.lay_out(self.width, None);
         let moved = self.first_line_of(entry);
         self.up = (up + self.total + first).saturating_sub(total + moved);
         self.fresh = fresh;
-        // One that began further up was folded by the line that stood for its first one.
-        if first < self.top {
+        if n > 1 || !was_open && self.is_open(entry) {
+            self.opened.push(new);
+            self.show_opened();
+            if let Some(o) = self.opened.last_mut() {
+                o.again = true;
+            }
+            self.stood = self.up;
+            return;
+        }
+        let last = self.opened.pop_if(|o| o.key == key);
+        self.opened.retain(|o| o.key != key);
+        if let Some(o) = last
+            && let Some(top) = o.before.and_then(|b| self.line_of(b))
+        {
+            let ends = o.followed && self.total.saturating_sub(self.page) <= moved;
+            self.up = if ends {
+                0
+            } else {
+                self.total.saturating_sub(top + self.page)
+            };
+        } else if first < self.top {
+            // One that began further up was folded by the line that stood for its first one.
             self.bring(moved, 0);
         }
+        self.stood = self.up;
+    }
+
+    /// What was opened moves nothing any more once the window was scrolled.
+    fn mind_scrolled(&mut self) {
+        if self.up != self.stood {
+            self.opened.clear();
+        }
+    }
+
+    /// Scrolls no further than it takes to show the last line of what was opened last, and never
+    /// past its first.
+    fn show_opened(&mut self) {
+        let Some(o) = self.opened.last_mut() else {
+            return;
+        };
+        let again = std::mem::take(&mut o.again);
+        let (n, key, was) = (o.n, o.key, o.high);
+        let Some(at) = self.chat.entries.iter().position(|e| e.key == key) else {
+            return;
+        };
+        let all = &self.drawn[at..(at + n).min(self.drawn.len())];
+        let gap = all.last().map_or(0, |d| d.gap);
+        let high = all.iter().map(|d| d.lines.len() + d.gap).sum::<usize>() - gap;
+        if high == was && !again {
+            return;
+        }
+        let first = self.first_line_of(at);
+        let end = first + high;
+        let top = self.total.saturating_sub(self.up + self.page);
+        if end > top + self.page || first < top {
+            let least = if first < top { first } else { end - self.page };
+            self.up = self.total.saturating_sub(least.min(first) + self.page);
+        }
+        if let Some(o) = self.opened.last_mut() {
+            o.high = high;
+        }
+    }
+
+    /// The lines of what was opened that are in view, by the keys.
+    fn opened_in_view(&self) -> Vec<u64> {
+        let keys = self.opened.iter().map(|o| o.key);
+        let line = |key| {
+            let at = self.drawn.iter().position(|d| d.key == key)?;
+            Some(self.first_line_of(at))
+        };
+        keys.filter(|k| line(*k).is_some_and(|l| l >= self.top))
+            .collect()
+    }
+
+    /// The window follows its end only as long as what was opened stays in view.
+    fn stay_with(&mut self, keys: &[u64]) {
+        let at = |e: &Entry| keys.contains(&e.key);
+        let first = self.chat.entries.iter().position(at);
+        let first = first.map(|at| self.first_line_of(at));
+        if let Some(first) = first.filter(|f| self.up == 0 && f + self.page < self.total) {
+            self.up = self.total - first - self.page;
+            self.fresh = true;
+        }
+    }
+
+    /// Goes to the end, and follows it.
+    pub fn go_to_end(&mut self) {
+        self.opened.clear();
+        self.up = 0;
     }
 
     /// The entry that is open and begins above what is in view, and goes on in it.
@@ -460,6 +578,7 @@ impl Screen {
     }
 
     pub fn show_all(&mut self) {
+        self.opened.clear();
         self.whole = !self.whole;
         self.chat.unfold_all();
     }
@@ -503,8 +622,7 @@ impl Screen {
         };
         self.cursor = next;
         let Some(i) = next else {
-            self.up = 0;
-            return;
+            return self.go_to_end();
         };
         let first = self.first_line_of(i);
         if first < self.top || first >= self.top + self.page {
@@ -565,7 +683,7 @@ impl Screen {
         if asked != self.asked {
             self.asked = asked.to_owned();
             if !asked.is_empty() {
-                self.up = 0;
+                self.go_to_end();
             }
         }
         // The sheet has the half of a line over and under its text. A low window has no room for that.
@@ -605,7 +723,11 @@ impl Screen {
         self.begins &= self.up + self.page >= self.total;
         let hold = self.hold().filter(|_| !self.begins);
         self.page = height - 1 - gap - head - box_rows.min(height - 2 - gap - head) - above.len();
+        self.mind_scrolled();
+        let opened = self.opened_in_view();
         self.lay_out(width, hold);
+        self.show_opened();
+        self.stay_with(&opened);
         self.go_there();
         if self.begins {
             self.up = self.total;
@@ -615,6 +737,7 @@ impl Screen {
         if self.up == 0 {
             self.fresh = false;
         }
+        self.stood = self.up;
         let end = self.total - self.up;
         self.top = end.saturating_sub(self.page);
         self.stretch();

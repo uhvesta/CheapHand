@@ -239,7 +239,7 @@ fn a_hint_goes_once_it_is_no_longer_true() {
 }
 
 #[test]
-fn opening_the_last_command_stays_at_it() {
+fn opening_the_last_command_shows_it_from_its_line() {
     let mut s = Scene::ready();
     let lines: String = (0..300).map(|i| format!("line {i}\n")).collect();
     s.all([
@@ -257,11 +257,13 @@ fn opening_the_last_command_stays_at_it() {
     s.press("escape");
     s.click(400., y + 28.);
     s.calm();
-    assert_eq!(s.top_of(key), Some(y), "what was clicked stays there");
+    let now = s.top_of(key).unwrap();
+    assert!((50. ..y).contains(&now), "not all of it fits: {now}");
     s.check("keys-opened");
     // Folded again, the end shows and is followed.
-    s.click(400., y + 28.);
+    s.click(400., now + 28.);
     s.calm();
+    assert_eq!(s.top_of(key), Some(y), "it is back where it was");
     s.on(user("More"));
     s.on(Event::Busy);
     s.on(answer(&"Another line.\n\n".repeat(80)));

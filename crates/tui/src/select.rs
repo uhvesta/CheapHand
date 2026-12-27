@@ -588,7 +588,7 @@ impl Screen {
                 }
             }
             Some(Target::Waits(w)) => self.chat.take_away(w),
-            Some(Target::Down) => self.up = 0,
+            Some(Target::Down) => self.go_to_end(),
             Some(Target::Head(i)) => self.fold(i),
             Some(Target::PutIn) => self.chat.put_in(),
             Some(Target::TakeOut) => self.chat.take_out(),

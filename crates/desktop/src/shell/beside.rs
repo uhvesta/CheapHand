@@ -125,7 +125,11 @@ impl Shell {
     }
 
     /// The second conversation, if there is one.
-    pub(super) fn beside(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn beside(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let l = self.look;
         let store = self.store.clone();
         let entries = cx.processor(Self::entry_beside);
@@ -133,6 +137,7 @@ impl Shell {
             let t = d.in_view();
             let b = t.beside.as_ref()?;
             let state = self.panes.entry(b.id).or_default().list.clone();
+            self.mind_opened(b.id, window, cx);
             let mut buttons = Vec::new();
             let mut path = None;
             let (title, about) = match &b.what {

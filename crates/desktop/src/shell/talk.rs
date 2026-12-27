@@ -18,6 +18,7 @@ use gpui::{
 use super::breaks::kept;
 use super::copying::talk_area;
 use super::cut::{LONG, Part, parts_of};
+use super::opened::Opens;
 use super::reach::{At, Reach as _};
 use super::side::trouble;
 use super::{Shell, icon};
@@ -109,6 +110,8 @@ pub(super) struct Pane {
     pub spans: super::heads::Spans,
     /// A command was given: the last entry there was then, and when.
     given: Option<(u64, u64)>,
+    /// What was opened.
+    pub opens: Opens,
 }
 
 impl Default for Pane {
@@ -128,6 +131,7 @@ impl Default for Pane {
             held: false,
             spans: super::heads::Spans::default(),
             given: None,
+            opens: Opens::default(),
         }
     }
 }
@@ -150,6 +154,7 @@ impl Pane {
 
     /// Tells the list what is new, gone or changed.
     pub fn keep_step(&mut self, c: &Chat) {
+        self.mind_scrolled();
         let mut now: Vec<Item> = Vec::with_capacity(c.entries.len() + self.parts.len() * 8);
         for (at, shown, n) in c.lines(false) {
             let e = &c.entries[at];
@@ -211,6 +216,7 @@ impl Pane {
             if same == 0 && after == 0 {
                 self.texts.clear();
                 self.parts.clear();
+                self.opens = Opens::default();
                 self.list.set_follow_mode(FollowMode::Tail);
             }
         }
@@ -219,7 +225,19 @@ impl Pane {
                 self.list.remeasure_items(i..i + 1);
             }
         }
-        self.items = now;
+        let was = std::mem::replace(&mut self.items, now);
+        let of = |all: &[Item], key| all.iter().find(|i| i.key == key).map(|i| (i.rev, i.shown));
+        let last = self.opens.last();
+        self.mind_rows(last.is_some_and(|key| of(&was, key) != of(&self.items, key)));
+    }
+
+    /// Whether a press on the line of the entry `key` opens something, and into how many rows.
+    pub fn opens_as(&self, key: u64) -> (bool, usize) {
+        let i = self.items.iter().find(|i| i.key == key);
+        i.map_or((false, 1), |i| {
+            let opens = i.folds && !i.aside && (i.shown != Shown::All || i.n > 1);
+            (opens, i.n.max(1))
+        })
     }
 
     /// How far above the top of the window the rows after `gone` begin, if they are what has to stay
@@ -425,7 +443,7 @@ impl Pane {
             return;
         };
         if at + 1 == c.entries.len() && high < self.list.viewport_bounds().size.height * 0.8 {
-            self.list.set_follow_mode(FollowMode::Tail);
+            self.go_to_end();
         } else {
             self.list.scroll_to(ListOffset {
                 item_ix,
@@ -582,6 +600,8 @@ impl Shell {
         let pane = self.panes.entry(front).or_default();
         let state = pane.list.clone();
         let following = state.is_following_tail();
+        // Before anything that it tells the others changes the rows.
+        self.mind_opened(front, window, cx);
         self.mind_end(&state, window, cx);
         let entries = list(state.clone(), cx.processor(Self::entry)).size_full();
         let head = store.with_state(|d| self.head(front, &d.in_view().chat, false, cx));
@@ -645,7 +665,7 @@ impl Shell {
                         Some(i) => e.child(self.aim_hello(i, cx)),
                     })
                     .when(!following && !bare, |e| {
-                        e.child(self.to_the_end(cx, state.clone()))
+                        e.child(self.to_the_end(cx, front))
                     }),
             )
             .children(self.make_intent(cx))
@@ -835,7 +855,11 @@ impl Shell {
                     self.act(Do::Begin, window, cx);
                 }
             }
-            Far::End => list.set_follow_mode(FollowMode::Tail),
+            Far::End => {
+                if let Some(p) = self.panes.get_mut(&id) {
+                    p.go_to_end();
+                }
+            }
             Far::Up | Far::Down => {
                 let page = list.viewport_bounds().size.height * 0.85;
                 let far = if matches!(to, Far::Up) { -page } else { page };
@@ -891,7 +915,7 @@ impl Shell {
     }
 
     /// Goes to the end of the conversation, and stays there.
-    fn to_the_end(&self, cx: &Context<Self>, state: ListState) -> impl IntoElement + use<> {
+    fn to_the_end(&self, cx: &Context<Self>, pane: u64) -> impl IntoElement + use<> {
         let l = self.look;
         div()
             .absolute()
@@ -914,8 +938,10 @@ impl Shell {
                     .shadow_md()
                     .cursor_pointer()
                     .hover(move |s| s.bg(l.hover))
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        state.set_follow_mode(FollowMode::Tail);
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(p) = this.panes.get_mut(&pane) {
+                            p.go_to_end();
+                        }
                         cx.notify();
                     }))
                     .child(icon("chevron-down", 16.).text_color(l.quiet)),

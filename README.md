@@ -134,7 +134,7 @@ What only reads is a short list: looking at files and folders (`cat`, `ls`, `hea
 | Ctrl-Z, Ctrl-C twice, Ctrl-D | Put it aside; leave, which ends the session unless another window has it open |
 | `/` | Commands: [all of them](docs/commands.md) |
 
-What the model did takes one line: `Read src/cart.rs`, `Edited src/cart.rs +1 −2`, or the command and how it ended, with the reason when it failed. A click shows the output or the change, and a question always shows the whole command. The setting `details` shows `some` of it, or `all`, from the start.
+What the model did takes one line: `Read src/cart.rs`, `Edited src/cart.rs +1 −2`, or the command and how it ended, with the reason when it failed. A click shows the output or the change, from its first line if not all of it fits in the window, and a question always shows the whole command. The setting `details` shows `some` of it, or `all`, from the start.
 
 `/detach` leaves while the model goes on, and `cheaphand -c` comes back to it.
 

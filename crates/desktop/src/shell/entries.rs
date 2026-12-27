@@ -220,6 +220,9 @@ impl Shell {
             };
             let open = block && c.shown(at, false) == Shown::All;
             let span = open.then(|| self.span(front, e.key)).flatten();
+            let under = if last { 20. } else { 0. };
+            let pane = self.panes.get(&front).filter(|_| part == 0);
+            let shows = pane.and_then(|p| p.shows_opened(e.key, px(above), px(under)));
             let sought = self.panes.get(&front).and_then(|p| p.sought) == Some((e.key, part));
             let l = self.look;
             div()
@@ -228,6 +231,7 @@ impl Shell {
                 .justify_center()
                 .relative()
                 .children(span)
+                .children(shows)
                 .child(
                     div()
                         .w_full()
@@ -622,7 +626,7 @@ impl Shell {
                 b.map_or(t.id, |b| b.id)
             });
             if let Some(p) = this.panes.get_mut(&pane) {
-                p.hold();
+                p.turns(key);
             }
             let it = Do::Fold(key);
             let a = if beside {

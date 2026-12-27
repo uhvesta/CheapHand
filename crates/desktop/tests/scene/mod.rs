@@ -787,6 +787,12 @@ impl Scene {
         self.cx.update(|cx| shell.read(cx).top_of(key))
     }
 
+    /// Where the conversation ends in the window.
+    pub fn view_bottom(&mut self) -> f32 {
+        let shell = self.shell.clone();
+        self.cx.update(|cx| shell.read(cx).view_bottom())
+    }
+
     /// Whether the end of the conversation is kept in view.
     pub fn follows(&mut self) -> bool {
         let shell = self.shell.clone();
