@@ -128,6 +128,11 @@ fn beginning(file: &Path, said: bool) -> Option<(Value, String)> {
     Some((v, first))
 }
 
+/// Whether the user said anything in it, as far as its beginning tells.
+pub(crate) fn has_words(events: &Path) -> bool {
+    beginning(events, true).is_some_and(|(_, said)| !said.is_empty())
+}
+
 /// Its files: the folder that it has, or the one file that it is in, as in the CLI's first months,
 /// and what was said in it.
 fn files_of(all: &Path, id: &str) -> Option<(Option<PathBuf>, PathBuf)> {

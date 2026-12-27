@@ -44,7 +44,7 @@ const BUILTINS: &[Builtin] = &[
     c("diff", "[turn]", "all changes in this folder, yours too; with turn, only those of the last turn"),
     c("pr", "[LINK|diff|look|update|comment TEXT|post]", "a session about a pull request: open one, get what is new, comment on it"),
     c("pair", "", "see what the agent writes beside the conversation, as it writes it"),
-    c("app", "[copilot] [MESSAGE]", "open this session in the desktop app, or with a message a new one; /app copilot is the GitHub Copilot app"),
+    c("app", "[cli|copilot] [MESSAGE]", "open this session in the desktop app, or with a message a new one; /app cli goes on in Copilot CLI, and /app copilot is the GitHub Copilot app"),
     c("review", "[WHAT]", "look for bugs in the changes here"),
     c("reviews", "", "the changes the agent sent you to review; /send-review asks it for one"),
     c("init", "", "write an AGENTS.md for this project"),

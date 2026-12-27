@@ -9,7 +9,8 @@ use std::time::Duration;
 use cheaphand_core::{
     Agent, CantStart, Config, Env, Errand, HANDED, Runtimes, ServersOff, Start, Want, Word,
     copy_foreign, delete_sessions, drop_empty_space, find_runtime, is_foreign, list_sessions,
-    load_about, load_session, losses, make_space, now_ms, remove_space, save_about, space_of,
+    load_about, load_session, losses, make_space, now_ms, remove_space, save_about, settle_all,
+    space_of,
 };
 use cheaphand_protocol::link::{BEGIN, Begin, END, Got, MADE, Made, PING, link_line};
 use cheaphand_protocol::{
@@ -149,6 +150,7 @@ pub(crate) struct Hub {
     /// How many AI credits may be used after the user's last word, by what they were told of last.
     pub(crate) most_credits: u64,
     keep_warm: bool,
+    copilot_list: bool,
     pub(crate) peers: HashMap<u64, Peer>,
     pub(crate) live: HashMap<String, Live>,
     /// Requests to open a session that is just closing.
@@ -225,6 +227,7 @@ pub(crate) async fn run(
     let settings = Config::load(&env).ok();
     let most_credits = settings.as_ref().map_or(0, |c| c.most_credits);
     let keep_warm = settings.as_ref().is_some_and(|c| c.keep_warm);
+    let copilot_list = settings.as_ref().is_none_or(|c| c.copilot_list);
     let servers_off = settings.map(|c| c.servers_off);
     let rests = rests_after(&env);
     let mut h = Hub {
@@ -237,6 +240,7 @@ pub(crate) async fn run(
         servers_off,
         most_credits,
         keep_warm,
+        copilot_list,
         env,
         s,
         peers: HashMap::new(),
@@ -382,6 +386,7 @@ impl Hub {
             Note::Set => {
                 self.tell_all(Event::Settings);
                 self.look_at_servers();
+                self.look_at_list();
             }
             Note::Clear(c) => self.clear(c),
             Note::Packed { asked, ids, parcel } => self.packed(&asked, &ids, parcel),
@@ -398,6 +403,7 @@ impl Hub {
             } => {
                 self.tell_all(Event::Settings);
                 self.look_at_servers();
+                self.look_at_list();
             }
             Note::Happened {
                 session,
@@ -662,6 +668,17 @@ impl Hub {
         }
         for l in self.live.values() {
             let _ = l.words.send(Word::Servers);
+        }
+    }
+
+    /// The user may want their sessions in Copilot CLI's list from now on, or no more.
+    fn look_at_list(&mut self) {
+        let Ok(c) = Config::load(&self.env) else {
+            return;
+        };
+        if std::mem::replace(&mut self.copilot_list, c.copilot_list) != c.copilot_list {
+            let (env, home) = (self.env.clone(), self.s.home.clone());
+            tokio::task::spawn_blocking(move || settle_all(&env, &home));
         }
     }
 

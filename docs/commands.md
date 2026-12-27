@@ -34,7 +34,7 @@ Typing `/` offers them, and `/help` lists them with the keys. Everything they do
 | `/diff [turn]` | All changes in the folder, whoever made them: what isn't in the main branch yet, with what isn't committed and new files. On the main branch it is what isn't pushed. `/diff turn` shows only what the last turn changed, which is all there is outside a Git checkout |
 | `/pr [LINK\|diff\|look\|update\|comment TEXT\|post]` | A session about a pull request: open one, get what is new, comment on it |
 | `/pair` | See what the agent writes beside the conversation, as it writes it |
-| `/app [copilot] [MESSAGE]` | Open this session in cheaphand's desktop app, or with a message a new one that begins with it. `/app copilot`, and in the desktop app `/app` alone too, opens the session, or the pull request that it is about, in the GitHub Copilot app; with a message, a new session there, in this repository and branch |
+| `/app [cli\|copilot] [MESSAGE]` | Open this session in cheaphand's desktop app, or with a message a new one that begins with it. `/app cli` ends it here and goes on in Copilot CLI, in the same terminal. `/app copilot`, and in the desktop app `/app` alone too, opens the session, or the pull request that it is about, in the GitHub Copilot app; with a message, a new session there, in this repository and branch |
 | `/review [WHAT]` | Look for bugs in the changes here |
 | `/reviews` | The changes the agent sent you to review: title, description, commits and diff. `/send-review` asks it for one. Those in review-base have their address |
 | `/init` | Write an AGENTS.md for this project |

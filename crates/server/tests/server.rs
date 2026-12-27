@@ -2257,15 +2257,15 @@ async fn a_session_of_copilot_cli_goes_on_here_in_a_copy() {
         .collect();
     assert_eq!(all, [(&*new, "copilot", id)]);
     assert_eq!(files_in(&r.w.path(&at)), before);
-    // And the CLI doesn't list the copy.
+    // And the CLI lists the copy, once something was said in it.
     let events = format!("copilot/session-state/{new}/events.jsonl");
-    let marked = || {
+    let listed = || {
         let text = r.w.read(&events);
         let first = text.lines().next().unwrap_or_default();
-        first.contains("\"detachedFromSpawningParentSessionId\":\"cheaphand\"")
+        first.contains(&new) && !first.contains("detachedFromSpawningParentSessionId")
     };
     let since = std::time::Instant::now();
-    while !marked() {
+    while !listed() {
         assert!(
             since.elapsed() < Duration::from_secs(9),
             "{}",

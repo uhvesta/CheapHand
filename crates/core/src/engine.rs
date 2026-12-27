@@ -79,7 +79,7 @@ use crate::store::{
 };
 use crate::text::images_in;
 use crate::turns::{Outcome, Turns};
-use crate::unlisted::keep_out;
+use crate::unlisted::settle;
 use crate::warm::Warmth;
 
 /// A session that isn't open after this waits for one of its MCP servers.
@@ -1004,8 +1004,9 @@ impl Engine {
                     event.event_type.as_str(),
                     "assistant.turn_start" | "session.idle"
                 ) {
-                    let (env, id) = (self.env.clone(), who.clone());
-                    tokio::task::spawn_blocking(move || keep_out(&env, &id));
+                    let (env, home) = (self.env.clone(), self.c.home.clone());
+                    let id = who.clone();
+                    tokio::task::spawn_blocking(move || settle(&env, &home, &id));
                 }
                 if self.writing(&who, &event) {
                     return;

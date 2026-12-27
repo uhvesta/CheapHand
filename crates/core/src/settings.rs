@@ -123,6 +123,7 @@ pub static SETTINGS: &[Setting] = &[
     setting("skills_off", List, "", &[], "Skills that are switched off, by name. /skills does the same."),
     setting("machines", List, "", &[], "Other machines whose sessions show beside those here, as ssh knows them: a name of ~/.ssh/config or user@box."),
     setting("move_sessions", Flag, "false", &[], "Let sessions move between this machine and others over ssh, with their code: /move. It has to be on on both machines."),
+    setting("copilot_list", Flag, "true", &[], "Have your sessions in Copilot CLI's own list too, so that you can go on with them there. Those that agents and cheaphand make for themselves stay out."),
     setting("trusted", List, "", &[], "Folders whose instructions, skills, plugins and servers may be loaded."),
     setting("prompt_file", Text, "", &[], "A file whose text replaces the prompt of every profile for sessions. To change tools as well, write a profile."),
     setting("runtime", Text, "", &[], "The path of the copilot-runtime program. Empty takes the one that cheaphand setup has put in."),

@@ -1,6 +1,6 @@
 ---
 name: search-sessions
-description: Find what was said in other sessions.
+description: Find what was said in other sessions, or the ID of this one.
 ---
 These are the sessions of every folder, those of Copilot CLI too. Search as often and as widely as it takes: these commands only read, and nobody is asked about them:
 
@@ -13,6 +13,8 @@ These are the sessions of every folder, those of Copilot CLI too. Search as ofte
     cheaphand sessions read ID --all | rg -i tap       all of it, one part after another
 
 `find` also takes title:WORD, after: and before: with a day such as 2026-01-31 or yesterday, or 3d, 2w, 6m for so long ago, and from:copilot or from:cheaphand. `-n` says how many to tell of. Both go in pipes and loops like any other command.
+
+This session isn't among them. Its full ID is in $CHEAPHAND_SESSION, never one that you find: give the user that. It goes on in Copilot CLI with `copilot --resume=ID` in its folder, or with `/app cli` typed here, which also ends it here first, since both write to it.
 
 Nothing found? Try other words for it, fewer of them, a file or a command that must have come up, or another folder or time. What was said is in the words of then.
 

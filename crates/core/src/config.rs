@@ -143,6 +143,8 @@ pub struct Config {
     pub sandbox: bool,
     /// Whether sessions go to other machines, and come from them.
     pub move_sessions: bool,
+    /// The user's sessions are in Copilot CLI's own list too.
+    pub copilot_list: bool,
     pub sandbox_network: bool,
     /// Seconds a command may run when the model names no limit.
     pub bash_timeout: u64,
@@ -377,6 +379,7 @@ impl Config {
             questions: flag("questions"),
             sandbox: flag("sandbox"),
             move_sessions: flag("move_sessions"),
+            copilot_list: flag("copilot_list"),
             sandbox_network: flag("sandbox_network"),
             bash_timeout: num("bash_timeout", 1, 86_400),
             output_limit: num("output_limit", 1000, 1_000_000) as usize,

@@ -417,6 +417,11 @@ const MORE: &[(&str, &[Named])] = &[
                 "Move sessions between machines",
                 Some("With their code, over ssh. It has to be on on both."),
             ),
+            (
+                "copilot_list",
+                "Have your sessions in Copilot CLI's list",
+                Some("So that you can go on with them there."),
+            ),
             ("notify_command", "Command for each notification", None),
             ("provider", "A model provider of your own", None),
             (

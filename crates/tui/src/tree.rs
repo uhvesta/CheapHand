@@ -12,7 +12,7 @@ use cheaphand_text::plural;
 use cheaphand_view::intents::{
     AT_ONCE, IntentAsk, Row, Tree, Wish, is_through, run_line, title_of,
 };
-use cheaphand_view::{Ask, Chat, Effect};
+use cheaphand_view::{Ask, Chat, Effect, Leaving};
 use crossterm::event::{
     KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
@@ -794,6 +794,9 @@ impl Planner {
                 Effect::Copy(text) => self.out.push(Want::Copy(text)),
                 Effect::Review(id) => c.read_review(id),
                 Effect::PullChanges => c.read_pull(),
+                Effect::Leave(Leaving::Copilot) => {
+                    c.copy_for_cli("It takes the terminal only from your own conversation. ");
+                }
                 Effect::Leave(_) => self.go_back(),
                 Effect::Intents(w) => {
                     let by = c.session.clone();

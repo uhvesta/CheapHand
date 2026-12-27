@@ -323,6 +323,8 @@ fn name_of(place: &Place) -> String {
 pub struct Left {
     pub machine: String,
     pub session: String,
+    /// It is to go on in Copilot CLI, in this folder.
+    pub for_cli: Option<String>,
 }
 
 /// Shows the window until the user leaves. Gives the session if it is worth going on with.
@@ -397,7 +399,14 @@ pub async fn run(mut st: Start) -> Result<Option<Left>, CantShow> {
     Ok((c.has_talk() && !c.session.is_empty()).then(|| Left {
         machine: app.on.clone(),
         session: c.session.clone(),
+        for_cli: (app.leaving == Some(Leaving::Copilot)).then(|| c.cwd.clone()),
     }))
+}
+
+/// Whether Copilot CLI is where this terminal finds its programs.
+fn has_copilot() -> bool {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path).any(|d| d.join("copilot").is_file())
 }
 
 /// Each folder has its own history, also one of the same path on another machine.
@@ -539,7 +548,7 @@ impl App {
             }
             dirty = true;
         }
-        if self.leaving == Some(Leaving::Close) {
+        if matches!(self.leaving, Some(Leaving::Close | Leaving::Copilot)) {
             let session = self.both.main.chat.session.clone();
             let c = self.fleet.client(&self.on);
             if let Some(c) = c.filter(|_| !session.is_empty()) {
@@ -945,6 +954,10 @@ impl App {
                 Effect::Remember(text) => {
                     // A history that can't be written is no reason to stop.
                     let _ = self.said.add(&text);
+                }
+                Effect::Leave(Leaving::Copilot) if !has_copilot() => {
+                    let why = "There is no `copilot` on this terminal's PATH. ";
+                    self.both.main.chat.copy_for_cli(why);
                 }
                 Effect::Leave(how) => self.leaving = Some(how),
                 Effect::Elsewhere { host, session, cwd } => self.go(&host, &session, &cwd),

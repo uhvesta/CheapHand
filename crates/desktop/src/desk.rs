@@ -2290,7 +2290,7 @@ impl Desking {
                 .talk(id)
                 .map(|t| (t.chat.session.clone(), t.chat.host.clone()));
             match (how, gone) {
-                (Leaving::Close, _) => self.shut(d, id),
+                (Leaving::Close | Leaving::Copilot, _) => self.shut(d, id),
                 (Leaving::Detach, Some((s, host))) if !s.is_empty() => {
                     asks.push((id, host, Ask::Leave(s)));
                     self.forget(d, id);

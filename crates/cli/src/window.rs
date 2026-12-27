@@ -1,7 +1,8 @@
 //! `cheaphand` without a command: the terminal window.
 
 use std::io::{IsTerminal, stdin, stdout};
-use std::process::ExitCode;
+use std::os::unix::process::CommandExt;
+use std::process::{Command, ExitCode};
 
 use cheaphand_client::Place;
 use cheaphand_core::{find_runtime, make_home, open_log};
@@ -92,6 +93,14 @@ pub(crate) async fn run(h: &Here, t: &Task) -> Result<ExitCode, Stop> {
     .await?;
     if let Some(l) = session {
         let short: String = l.session.chars().take(8).collect();
+        if let Some(cwd) = l.for_cli {
+            say(format!("To come back to cheaphand: cheaphand -r {short}"));
+            let why = Command::new("copilot")
+                .arg(format!("--resume={}", l.session))
+                .current_dir(cwd)
+                .exec();
+            return Err(why.into());
+        }
         let to = match l.machine.as_str() {
             "" => String::new(),
             m => format!("--host {m} "),

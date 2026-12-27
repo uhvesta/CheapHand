@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use cheaphand_core::{
-    Env, delete_copies, end_leftovers, keep_all_out, make_home, own_env, sweep_moves, sweep_output,
+    Env, delete_copies, end_leftovers, make_home, own_env, settle_all, sweep_moves, sweep_output,
 };
 use cheaphand_protocol::socket_path;
 use rustix::fs::Mode;
@@ -237,7 +237,7 @@ pub async fn serve_in(s: Serving, env: Env) -> Result<(), ServeError> {
     let sweeps = tokio::spawn(async move {
         let _ = tokio::task::spawn_blocking(move || {
             delete_copies(&of, &own);
-            keep_all_out(&of);
+            settle_all(&of, &own);
         })
         .await;
         loop {

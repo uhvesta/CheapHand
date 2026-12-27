@@ -6,7 +6,7 @@ use cheaphand_protocol::{Command, Opened, pull_of};
 use serde::Deserialize;
 
 use super::ask::Ask;
-use super::{Chat, Effect};
+use super::{Chat, Effect, Leaving};
 
 /// Where a folder is on GitHub, as the server says it.
 #[derive(Debug, Default, Deserialize)]
@@ -25,6 +25,17 @@ pub fn app_link(session: &str, pull: Option<&str>) -> String {
         Some((repo, n)) => format!("ghapp://github.com/{repo}/pull/{n}"),
         None => format!("ghapp://sessions/{session}"),
     }
+}
+
+/// The command that goes on with a session in Copilot CLI.
+pub fn cli_command(session: &str, cwd: &str) -> String {
+    let plain = |c: char| c.is_alphanumeric() || "/._-+@%:,=~".contains(c);
+    let cwd = if !cwd.is_empty() && cwd.chars().all(plain) && !cwd.starts_with(['~', '-']) {
+        cwd.to_owned()
+    } else {
+        format!("'{}'", cwd.replace('\'', "'\\''"))
+    };
+    format!("cd {cwd} && copilot --resume={session}")
 }
 
 /// Text as a link can have it.
@@ -56,6 +67,9 @@ impl Chat {
         let (first, rest) = words.split_once(char::is_whitespace).unwrap_or((words, ""));
         if first == "copilot" {
             return self.go_to_copilot(rest.trim());
+        }
+        if words == "cli" {
+            return self.go_to_cli();
         }
         // The desktop app needn't open itself.
         if self.has_page {
@@ -92,6 +106,38 @@ impl Chat {
         });
         self.ask(Ask::Leave(o.session.clone()));
         self.show_in_app(o.session);
+    }
+
+    /// Copilot CLI opens a session by its id, since both keep theirs in the same folder. Both would
+    /// write to it, so it ends here first.
+    fn go_to_cli(&mut self) {
+        if self.session.is_empty() || !self.has_talk() {
+            return self.error(
+                "Nothing was said here yet, so there is nothing to go on with in Copilot CLI.",
+            );
+        }
+        if self.busy || self.compacting || self.runs_own() {
+            return self.error(
+                "The agent is still at work here, and both would write to the session. /app cli goes on in Copilot CLI once it is done, or once Esc stopped it.",
+            );
+        }
+        if self.host.is_empty() && !self.has_page {
+            return self.leave(Leaving::Copilot);
+        }
+        self.copy_for_cli("");
+    }
+
+    /// The command for another terminal, where it can't run in this one, and why it can't.
+    pub fn copy_for_cli(&mut self, why: &str) {
+        let place = match self.host.as_str() {
+            "" => "a terminal".to_owned(),
+            host => format!("a terminal on {host}"),
+        };
+        self.effects
+            .push(Effect::Copy(cli_command(&self.session, &self.cwd)));
+        self.note(format!(
+            "{why}The command that goes on with this session in Copilot CLI is copied, for {place}. Go on in one of the two at a time: both write to it."
+        ));
     }
 
     fn go_to_copilot(&mut self, words: &str) {
@@ -230,6 +276,38 @@ mod tests {
             let asked = asks(&mut c).pop();
             assert!(matches!(asked, Some(Ask::OnGitHub { words, .. }) if words == "fix it"));
         }
+    }
+
+    #[test]
+    fn copilot_cli_takes_the_session_and_the_terminal() {
+        let left = |c: &mut Chat| {
+            let all = c.effects().into_iter();
+            all.filter(|e| !matches!(e, Effect::Remember(_)))
+                .collect::<Vec<_>>()
+        };
+        let command = "cd /w && copilot --resume=ab-1";
+        let mut c = chat();
+        c.command("app cli");
+        assert_eq!(left(&mut c), [], "there is nothing in it");
+        c.add(crate::Body::User("hi".into()));
+        c.command("app cli");
+        assert_eq!(left(&mut c), [Effect::Leave(Leaving::Copilot)]);
+        c.busy = true;
+        c.command("app cli");
+        assert_eq!(left(&mut c), [], "both would write to it");
+        c.busy = false;
+        // A window has no terminal to give away, and the session may be on another machine.
+        c.has_page = true;
+        c.command("app cli");
+        assert_eq!(left(&mut c), [Effect::Copy(command.into())]);
+        c.has_page = false;
+        c.host = "box".into();
+        c.command("app cli");
+        assert_eq!(left(&mut c), [Effect::Copy(command.into())]);
+        assert_eq!(
+            cli_command("ab-1", "/w/it's here"),
+            r"cd '/w/it'\''s here' && copilot --resume=ab-1"
+        );
     }
 
     #[test]

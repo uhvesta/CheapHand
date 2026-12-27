@@ -120,6 +120,8 @@ pub enum Leaving {
     Close,
     /// It goes on in the server.
     Detach,
+    /// The session ends here, and goes on in Copilot CLI, which takes this terminal.
+    Copilot,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
