@@ -429,6 +429,7 @@ impl Chat {
                 resumed: false,
                 mode: AgentMode::Chat,
                 permissions: Permissions::Ask,
+                lent: Vec::new(),
             },
         );
         chat.agent_did_so(None, Event::Busy);

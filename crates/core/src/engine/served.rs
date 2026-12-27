@@ -9,14 +9,15 @@ use tokio::task::JoinSet;
 use tokio::time::sleep;
 
 use super::{Engine, Inbox};
+use crate::config::Config;
 use crate::core::Outgoing;
 use crate::json::Json;
 use crate::leftover::apart;
-use crate::mcp::{Runs, ServersOff};
+use crate::mcp::{OWN_PART, Runs, ServersOff};
 use crate::runtime::{SessionSetup, served_result, tool_result};
 use crate::served::{RUNTIMES_OWN, Served, Wish, runtimes_own};
 use crate::serving::{Given, Home, News, Serving, keep_tools};
-use crate::theirs::Theirs;
+use crate::theirs::Tool;
 use crate::toolset::Toolset;
 
 /// How long a call of a server's tool may go on once its turn was stopped, before the user hears.
@@ -69,17 +70,13 @@ impl Engine {
                     .filter(|n| *n == RUNTIMES_OWN)
                     .cloned()
                     .collect(),
-                apart: { !self.servers_of_copilot().is_empty() }.then(|| apart(&self.c.home)),
+                // Copilot CLI's own can come while this one is open.
+                apart: Some(apart(&self.c.home)),
                 ..setup.clone()
             },
         };
         let new = Serving::new(who, servers, home, tell, self.wanted.clone());
         self.serving.insert(who.to_owned(), Arc::new(new));
-    }
-
-    /// The servers that the runtime would start by itself.
-    pub(super) fn servers_of_copilot(&self) -> Vec<String> {
-        Theirs::of(&self.env, &self.c.user_home).servers_of_copilot(&self.c.home)
     }
 
     /// The session that a sub-agent was started by.
@@ -242,10 +239,74 @@ impl Engine {
     /// A turn is about to begin. Where a server was turned on that the model has no tool for, the
     /// session leaves the runtime, and is opened anew with one for the first message of the turn.
     pub(super) async fn offer_again(&mut self) {
-        if self.core.lacks_a_server() && self.rests.asked == 0 && self.has_idle_subs() {
+        if (self.core.lacks_a_server() || self.outdated)
+            && self.rests.asked == 0
+            && self.has_idle_subs()
+        {
             self.leave_runtime().await;
+            if std::mem::take(&mut self.outdated) {
+                self.end_servers().await;
+            }
             self.core.tools.offers_anew();
         }
+    }
+
+    /// The user uses nothing any more of a program whose setup this session has. What lets something
+    /// run is gone at once, and its servers are off. Its hooks run until the next turn begins, and
+    /// until then they let nothing run by themselves.
+    pub(super) async fn stop_using(&mut self, c: &Config) {
+        let gone = |t: &Tool| !c.uses.contains(t);
+        let gone: Vec<Tool> = self.kit.used.iter().copied().filter(gone).collect();
+        if gone.is_empty() {
+            return;
+        }
+        let kit = Arc::make_mut(&mut self.kit);
+        let names: Vec<_> = gone.iter().map(|t| t.title()).collect();
+        let last = kit.stop_using(&gone);
+        let mut env = self.env.clone();
+        match self.kit.hooks(&self.c.home, &mut env) {
+            Ok(dirs) => {
+                self.hook_dirs = dirs;
+                self.needs.env = env.shared();
+            }
+            // Without any it goes on by the rules alone.
+            Err(_) => self.hook_dirs.clear(),
+        }
+        self.outdated = true;
+        let all = self.subs.iter_mut().map(|s| &mut s.core);
+        for core in all.chain([&mut self.core]) {
+            core.rules.stop_using(&names);
+            if last {
+                core.opts.plan_model.clone_from(&core.lent.own_plan_model);
+            }
+        }
+        let told = names.join(" and ");
+        let mut text = format!("Nothing of {told} is used in this session any more.");
+        if last && self.core.lent.model.as_ref() == Some(&self.core.model) {
+            let more = format!(
+                " It goes on with its model, {}, and /model picks another.",
+                self.core.model
+            );
+            text.push_str(&more);
+        }
+        self.tell(Event::Note { text });
+        let lent = &self.core.lent;
+        let own = lent.own_mode;
+        if lent.mode_of.is_some_and(|t| gone.contains(&t)) && lent.mode == Some(self.core.mode) {
+            self.with_core(|c, _, fx| c.set_mode(own, fx)).await;
+        }
+    }
+
+    /// The servers that are off, with those of programs that aren't used any more.
+    pub(super) fn with_gone(&self, mut off: ServersOff) -> ServersOff {
+        for (name, s) in &self.mcp {
+            let from = s.at(OWN_PART).text("from");
+            let gone = !from.is_empty() && self.kit.gone.contains(&from);
+            if gone && !off.by_itself(name) {
+                off.names.push(name.clone());
+            }
+        }
+        off
     }
 
     /// Signs in to a server, which runs in a session of its own.

@@ -9,6 +9,7 @@ use crate::config::Config;
 use crate::place::Place;
 use crate::skills::split_front;
 use crate::store::in_words;
+use crate::theirs::{Kind, Scope, words_of_project};
 
 /// Most bytes of one instructions file that go in the prompt whole.
 const MOST: usize = 16_384;
@@ -18,11 +19,15 @@ const HEAD: usize = 8_192;
 const TOPICS: usize = 20;
 /// How deep a file may name others.
 const DEEPEST: usize = 5;
-/// Folders of instructions, the end of their files' names, and what their files say they are for.
-const FOLDERS: [(&str, &str, &str); 3] = [
-    (".github/instructions", ".instructions.md", "applyTo"),
-    (".claude/rules", ".md", "paths"),
-    (".cheaphand/rules", ".md", "paths"),
+/// Folders of instructions, the end of their files' names, and how those say what they are for.
+const FOLDERS: [(&str, &str, Kind); 3] = [
+    (
+        ".github/instructions",
+        ".instructions.md",
+        Kind::Paths("applyTo"),
+    ),
+    (".claude/rules", ".md", Kind::Paths("paths")),
+    (".cheaphand/rules", ".md", Kind::Paths("paths")),
 ];
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -37,63 +42,111 @@ pub struct Instructions {
 /// they are followed.
 pub(crate) fn unread(c: &Config, p: &Place) -> Option<String> {
     let mut files = vec![c.home.join("AGENTS.md")];
+    files.extend(c.uses.iter().flat_map(|t| c.theirs.words(*t).files));
+    let users = files.len();
     if p.trusted {
         files.extend(p.instruction_files());
         for (dir, end, _) in FOLDERS {
             collect(&p.root().join(dir), end, 0, &mut files);
         }
     }
-    let own = c.home.join("AGENTS.md");
-    let bad = |f: &PathBuf| {
-        if *f != own && p.leaks(c, f) {
+    let bad = |(i, f): (usize, &PathBuf)| {
+        if i >= users && p.leaks(c, f) {
             return Some(format!("{} (it leads to where keys are kept)", f.display()));
         }
         let e = fs::read_to_string(f).err()?;
         (e.kind() != ErrorKind::NotFound).then(|| format!("{} ({})", f.display(), in_words(&e)))
     };
-    let bad: Vec<_> = files.iter().filter_map(bad).collect();
+    let bad: Vec<_> = files.iter().enumerate().filter_map(bad).collect();
     (!bad.is_empty()).then(|| {
         let bad = bad.join(", ");
         format!("Instructions that can't be read are left out: {bad}.")
     })
 }
 
-/// Everything that applies in a place, the user's own first.
+/// Everything that applies in a place, the user's own first, also in the programs whose setup is
+/// used.
 pub fn find_instructions(c: &Config, p: &Place) -> Instructions {
     let mut out = Instructions::default();
-    let mut add = |file: PathBuf, within: &Path, fine: &dyn Fn(&Path) -> bool| {
-        if let Some(text) = read(&file, within, fine) {
-            out.always.push((file, text));
+    out.file(c.home.join("AGENTS.md"), &c.home, &|_| true);
+    for t in &c.uses {
+        let words = c.theirs.words(*t);
+        for f in words.files {
+            let within = f.parent().unwrap_or(&f).to_owned();
+            out.file(f, &within, &|_| true);
         }
-    };
-    add(c.home.join("AGENTS.md"), &c.home, &|_| true);
+        for d in words.folders {
+            out.folder(&d.at, d.end, d.kind, &|_| true);
+        }
+    }
+    out.once(1);
     if !p.trusted {
         return out;
     }
     let fine = |f: &Path| !p.leaks(c, f);
-    for f in p.instruction_files().into_iter().filter(|f| fine(f)) {
-        add(f, p.root(), &fine);
+    for f in p.instruction_files() {
+        out.file(f, p.root(), &fine);
     }
-    for (dir, end, key) in FOLDERS {
+    for (dir, end, kind) in FOLDERS {
+        out.folder(&p.root().join(dir), end, kind, &fine);
+    }
+    let own = out.always.len();
+    for t in &c.uses {
+        let words = words_of_project(*t, p);
+        for f in words.files {
+            out.file(f, p.root(), &fine);
+        }
+        for d in words.folders {
+            out.folder(&d.at, d.end, d.kind, &fine);
+        }
+    }
+    out.once(own);
+    out
+}
+
+impl Instructions {
+    fn file(&mut self, file: PathBuf, within: &Path, fine: &dyn Fn(&Path) -> bool) {
+        if fine(&file)
+            && let Some(text) = read(&file, within, fine)
+        {
+            self.always.push((file, text));
+        }
+    }
+
+    fn folder(&mut self, dir: &Path, end: &str, kind: Kind, fine: &dyn Fn(&Path) -> bool) {
         let mut files = Vec::new();
-        collect(&p.root().join(dir), end, 0, &mut files);
+        collect(dir, end, 0, &mut files);
         files.sort();
         for f in files.into_iter().filter(|f| fine(f)) {
             let Ok(text) = fs::read_to_string(&f) else {
                 continue;
             };
             let (scope, body) = match split_front(&text) {
-                Some((front, body)) => (front.words(key).join(", "), body),
-                None => (String::new(), text),
+                Some((front, body)) => (kind.scope(&front), body),
+                None => (Scope::All, text),
             };
-            if !scope.is_empty() && !["**", "**/*", "*"].contains(&scope.as_str()) {
-                out.scoped.push((f, scope));
-            } else if !body.trim().is_empty() {
-                out.always.push((f, cut(body.trim(), None)));
+            match scope {
+                Scope::Some(s) => self.scoped.push((f, s)),
+                Scope::All if !body.trim().is_empty() => {
+                    self.always.push((f, cut(body.trim(), None)));
+                }
+                _ => {}
             }
         }
     }
-    out
+
+    /// Some have one file for all of their programs, by a link or as a copy. What says the same as
+    /// one before it goes, for all after the first `own`.
+    fn once(&mut self, own: usize) {
+        let mut at = 0;
+        let mut told: Vec<String> = Vec::new();
+        self.always.retain(|(_, text)| {
+            at += 1;
+            let new = at <= own || !told.contains(text);
+            told.push(text.clone());
+            new
+        });
+    }
 }
 
 fn collect(dir: &Path, end: &str, depth: usize, out: &mut Vec<PathBuf>) {

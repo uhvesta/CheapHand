@@ -10,7 +10,7 @@ use crate::config::{Config, write_whole};
 use crate::core::aside;
 use crate::plugins::{DATA_VARS, ROOT_VARS};
 use crate::text::{cut, one_line};
-use crate::theirs::Theirs;
+use crate::theirs::{Lent, Theirs};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Skill {
@@ -165,6 +165,7 @@ const MOST_DEPTH: usize = 3;
 pub(crate) fn find_skills(
     c: &Config,
     theirs: &Theirs,
+    lent: &[Lent],
     cwd: &Path,
     root: &Path,
     trusted: bool,
@@ -173,6 +174,7 @@ pub(crate) fn find_skills(
     dirs.extend(c.skill_dirs.iter().cloned());
     dirs.push(c.user_home.join(".agents/skills"));
     dirs.extend([&theirs.copilot, &theirs.claude].map(|d| d.join("skills")));
+    dirs.extend(lent.iter().flat_map(|l| l.skill_dirs.iter().cloned()));
     let mut out = Vec::new();
     for d in dirs {
         collect_skills(&d, 0, &mut out);

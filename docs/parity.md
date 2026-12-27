@@ -82,6 +82,7 @@ Everything the documentation of GitHub Copilot CLI (1.0.129) and Claude Code (2.
 | MCP servers | Yes | Local and over HTTP, sign-in, on and off, which holds in every session. They start on first use, or are shared between sessions, or start with each (`mcp_runs`); `cheaphand mcp import` copies yours from the other two |
 | Plugins and marketplaces | Yes | `/plugins` and `cheaphand plugin`: add, `NAME@MARKETPLACE`, update, on, off, remove. [What of them isn't used](#plugins-of-the-other-two) |
 | Instructions | Yes | `AGENTS.md`, `CLAUDE.md`, `copilot-instructions.md`, lines of `@FILE`, and rules for some files, of which the model gets the pattern and the path |
+| The setup of another program | Yes | `/use-config copilot`, `claude` or `agy`: servers, plugins, hooks, rules and instructions, live, after a look at all of it. [What is used of each](#the-setup-of-the-other-three) |
 | Your own system prompt and tools | Yes | In the settings, `/kinds`, or [profiles](profiles.md): a file with the prompt, the tools and the models they are for. A tool is a file with a schema and a command |
 | Language servers, JavaScript extensions, output styles | No | A build says more than a language server and needs no setup. Style is a line in `AGENTS.md` or a profile |
 
@@ -125,9 +126,39 @@ Everything the documentation of GitHub Copilot CLI (1.0.129) and Claude Code (2.
 - **Skills:** the model reads the file itself, so `$ARGUMENTS` in it isn't filled in; what you write after `/NAME` stands beside it. Of the front matter, `name`, `description`, `when_to_use`, `disable-model-invocation` and `user-invocable` count. Others, such as `allowed-tools`, `model` and `context: fork`, don't.
 - **Commands:** `$ARGUMENTS` and `$1` to `$9` are filled in. A line such as `` !`git status` `` isn't run, and the model sees it as it is.
 - **Agents:** `model` counts where it names one in full, and `tools` doesn't.
-- **Hooks:** they run in the runtime, and Claude Code's names for tools (`Bash`, `Edit`, `Write`, `Read`, `Task`) mean the ones here. The arguments have the names they have here, so a file is `path` and not `file_path`.
+- **Hooks:** they run in the runtime, and Claude Code's names for tools (`Bash`, `Edit`, `Write`, `Read`, `Task`) mean the ones here. The arguments have the names they have here, so a file is `path` and not `file_path`. Those of a plugin that is used where Claude Code has it, see below, get both.
 - **Options:** what a plugin asks its user for (`userConfig`) is read from the environment, as `CLAUDE_PLUGIN_OPTION_NAME`. A server that lacks one is left out, with a note.
-- **Settings:** hooks and permissions in `.claude/settings.json` aren't read.
+- **Settings:** hooks and permissions in `.claude/settings.json` are used after `/use-config claude`, see below.
 - **Sources:** folders, Git with a branch or commit, and GitHub. Not npm, zip archives or commands.
+
+## The setup of the other three
+
+`/use-config` uses what you have set up in Copilot CLI, Claude Code and Antigravity's CLI (`agy`). What each keeps where was taken from its documentation on December 26, 2026, and for the first two also from the files that Copilot CLI 1.0.129 and Claude Code 2.1.358 write. Antigravity was not at hand to be tried.
+
+| | Copilot CLI | Claude Code | Antigravity |
+|---|---|---|---|
+| MCP servers | `~/.copilot/mcp-config.json`, but those turned off in its `settings.json` | `~/.claude.json`, for all projects and for this one | `~/.gemini/config/mcp_config.json`, and `.agents/mcp_config.json` of a trusted project |
+| Plugins, with their servers and hooks | Those that are on | Those installed for you that are on, not those for one project | `~/.gemini/config/plugins`, without their hooks |
+| Hooks | `~/.copilot/hooks`, `settings.json`, and `.github/copilot/settings.json` of a trusted project | `~/.claude/settings.json`, and `.claude/settings.json` and `settings.local.json` of a trusted project and of the folder in it where you are | No: they are told of a call in other words |
+| Rules | What you let it run for good, by project (`permissions-config.json`) | `permissions` in the same files and in those of your organization. `deny` and `ask` of a project count untrusted, too. What a project lets run is taken from the folder where you are | `permissions` in `~/.gemini/antigravity-cli/settings.json` |
+| Instructions | `copilot-instructions.md`, `instructions/` | `CLAUDE.md`, `rules/` | `GEMINI.md`, `AGENTS.md` and `rules/`, yours and the project's |
+| For new sessions, where your settings here say nothing | Model, effort, context, model for plans, mode | Model by its full name, effort, plan mode | Plan mode |
+| Skills and agents | Folders it names more, and none that is off there | As without it | `skills/` and `agents/`, yours and the project's |
+
+What isn't used, and `/use-config NAME` names it with the reason:
+
+- **Rules for single files and addresses** (`Read(./.env)`, `WebFetch(domain:…)`, `regex:…`), as there are none here. One that forbids or asks takes the rules with it that let run what it is about: with `Read(./.env)` forbidden there, `cat` isn't let run unasked here.
+- **What can't be read or understood**: a file that isn't JSON, a list that is a text, a rule or hook in a form that nobody knows. If it may hold something back, no rule of that program lets anything run here until it is put right. The same goes for a plugin with a hook that looks at calls and that isn't used here, for example since `/plugins` has it off.
+- **Modes that run things unasked** (`acceptEdits`, `allow-all`, `always-proceed`): pick yours with `/allow`.
+- **Hooks that are prompts or agents**, that run in the background, or only for some calls (`if`), and those for the tools of MCP servers by name, which are called through one tool here. One that looks at all calls hears of a server's tool by another name, so then no rule lets those run unasked. What a hook that refuses writes for the model isn't passed on. One that is an address with a key in it is left out, as the runtime would need that in a file; what the others run is handed to it in its environment.
+- **Servers whose key only the program itself can open**: Copilot CLI's keychain (`${secret:…}`), Claude Code's `headersHelper`, Google's own credentials.
+- **Rules that say more there than their words**: Copilot CLI and Claude Code ask about a path outside the project whatever a rule says. So a rule that is taken over holds here only for what stays in the project, and not for `git -c`, `find -exec`, redirections, links that lead out, `.git`, `.claude` and the like, cheaphand itself, or what only the shell knows, such as `$X`.
+- **Patterns of hooks and older answers** mean here what they mean there: `Bash|Edit`, `Bash,Edit`, `^(?!Read).*`, `{"decision": "block"}` and exit code 2 all hold a call back.
+- **Hooks that are only known there**: those of `PermissionRequest`, and those in the front matter of a skill or agent. A hook that asks an address may say no in a way that isn't known here, so what it looks at isn't let run unasked.
+- **Settings of Claude Code that hold something back**: `disableAllHooks`, the lists of allowed and denied MCP servers, what an organization leaves to plugins (`strictPluginOnlyCustomization`), and in a worktree what you forbade in the first checkout all count here. With its `sandbox` on and the setting `sandbox` off here, none of its rules lets a command run. A plugin that is on for you and off for a project, or the other way round, isn't used, and holds back what it looks at.
+- **A tool that asks its user each time** (`requiresUserInteraction`) isn't known here as one, so a rule of yours that lets it run does.
+- **What a hook lets run unasked** there runs unasked here as well, but never what you forbid or want to be asked about here, nor what something may forbid there that can't be said here.
+- **Antigravity's list of plugins that are switched off**: it isn't documented where that is kept. What `plugins.json` excludes is left out.
+- Status lines, output styles, sandbox settings, and `env`, which only fills in what servers name.
 
 What it costs: a first request takes about 800 tokens here, with the prompt and all six tools, or about 740 with the five that a small model gets.

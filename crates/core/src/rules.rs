@@ -12,6 +12,7 @@ use thiserror::Error;
 
 use crate::glob::fits;
 use crate::shell::{self, Here, Look, Reader, Script, Simple, Word};
+use crate::theirs::{Missing, told};
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum RuleError {
@@ -24,16 +25,35 @@ pub enum RuleError {
 /// `edits` lets run what the mode of that name does: changes of the project's files by any tool.
 /// `bash(git push)` is that command alone, `bash(git push:*)` also with anything after it, and
 /// another `*` stands for any text.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Eq)]
 pub struct RuleText {
     tool: String,
     command: Option<String>,
+    /// It is one of another program, which asks about more than its rules say. So it lets run only
+    /// what stays in the project and is told of nothing else to run.
+    theirs: bool,
+    /// It lets something run, and is no other rule by that.
+    lets: bool,
+}
+
+impl PartialEq for RuleText {
+    fn eq(&self, o: &Self) -> bool {
+        (&self.tool, &self.command, self.theirs) == (&o.tool, &o.command, o.theirs)
+    }
 }
 
 impl FromStr for RuleText {
     type Err = RuleError;
 
     fn from_str(s: &str) -> Result<Self, RuleError> {
+        Self::read(s, false)
+    }
+}
+
+impl RuleText {
+    /// Reads a rule. One of `theirs`, which is from another program, may be about a server or a tool
+    /// with a blank in its name, as those have them.
+    pub(crate) fn read(s: &str, theirs: bool) -> Result<Self, RuleError> {
         let t = s.trim();
         let bad = || RuleError::Shape(t.to_owned());
         let (tool, command) = match t.split_once('(') {
@@ -52,8 +72,9 @@ impl FromStr for RuleText {
         } else {
             tool
         };
-        let good =
-            !tool.is_empty() && !tool.contains(|c: char| c.is_whitespace() || "(),".contains(c));
+        let blanks = theirs && tool.contains('/');
+        let odd = |c: char| (c.is_whitespace() && !(blanks && c == ' ')) || "(),".contains(c);
+        let good = !tool.is_empty() && !tool.contains(odd);
         if !good || (command.is_some() && tool != "bash") || command == Some("") {
             return Err(bad());
         }
@@ -62,6 +83,8 @@ impl FromStr for RuleText {
             command: command
                 .filter(|c| *c != "*" && *c != ":*")
                 .map(str::to_owned),
+            theirs,
+            lets: false,
         })
     }
 }
@@ -78,6 +101,8 @@ impl fmt::Display for RuleText {
 impl RuleText {
     fn fits_tool(&self, tool: &str) -> bool {
         fits(&self.tool, tool)
+            // Elsewhere a server's tools go by names without other signs in them.
+            || (self.theirs && tool.contains('/') && fits_as_told(&self.tool, tool, self.lets))
             || tool
                 .split_once('/')
                 .is_some_and(|(server, _)| server == self.tool)
@@ -139,6 +164,16 @@ impl RuleText {
         }
         words.first() == Some(&first.text.as_str()) && open(words.len())
     }
+}
+
+/// `lets` says that the rule lets something run. Two servers can be told by one name, so that is for
+/// the one that goes by its own.
+fn fits_as_told(rule: &str, tool: &str, lets: bool) -> bool {
+    let (Some(rule), Some(tool)) = (rule.split_once('/'), tool.split_once('/')) else {
+        return false;
+    };
+    !lets && fits(rule.0, &told(tool.0)) && fits(rule.1, &told(tool.1))
+        || fits(rule.0, tool.0) && fits(rule.1, &told(tool.1))
 }
 
 fn bare(c: &Simple) -> String {
@@ -251,6 +286,9 @@ pub struct Rules {
     list: Vec<(Rule, RuleText)>,
     /// Those of the session that this is a chat beside, which are no others' to lift.
     above: Vec<(Rule, RuleText)>,
+    /// What holds something back in other programs whose rules are among these, by their names, and
+    /// can't here.
+    missing: Vec<(String, Missing)>,
 }
 
 /// A tool call to judge. For `bash`, `detail` is the command.
@@ -267,7 +305,19 @@ pub struct Call<'a> {
 impl Rules {
     /// Adds a rule, unless it is there.
     pub fn add(&mut self, verdict: Verdict, rule: &str, keep: Keep) -> Result<(), RuleError> {
-        let text: RuleText = rule.parse()?;
+        self.add_from(verdict, rule, keep, "")
+    }
+
+    /// The same for one that is set up in the program `from`.
+    pub fn add_from(
+        &mut self,
+        verdict: Verdict,
+        rule: &str,
+        keep: Keep,
+        from: &str,
+    ) -> Result<(), RuleError> {
+        let mut text = RuleText::read(rule, !from.is_empty())?;
+        text.lets = verdict == Verdict::Allow;
         self.list
             .retain(|(r, t)| !(*t == text && r.verdict == verdict && r.keep == Keep::Session));
         if !self
@@ -280,11 +330,35 @@ impl Rules {
                     verdict,
                     rule: text.to_string(),
                     keep,
+                    from: from.to_owned(),
                 },
                 text,
             ));
         }
         Ok(())
+    }
+
+    /// Lets nothing run any more for what these programs say. What they forbid stays so.
+    pub(crate) fn stop_using(&mut self, titles: &[&str]) {
+        let gone = |r: &Rule| r.verdict == Verdict::Allow && titles.contains(&r.from.as_str());
+        self.list.retain(|(r, _)| !gone(r));
+        for t in titles {
+            let why = format!("the setup of {t}, which isn't used any more, may have let it do so");
+            self.lack(t, Missing::all(&why));
+        }
+    }
+
+    /// Something of the program `from` that holds back what `missing` is about can't be held against
+    /// a call here.
+    pub(crate) fn lack(&mut self, from: &str, missing: Missing) {
+        self.missing.push((from.to_owned(), missing));
+    }
+
+    /// Why nobody can say that nothing forbids this call, or would have the user asked about it.
+    pub(crate) fn unsure(&self, tool: &str, detail: &str) -> Option<&str> {
+        let script = matches!(tool, "bash" | "shell").then(|| shell::parse(detail));
+        let mut all = self.missing.iter();
+        all.find_map(|(_, m)| m.may_hold(tool, script.as_ref()))
     }
 
     /// Takes a rule away, and says where it was kept.
@@ -295,6 +369,15 @@ impl Rules {
             .iter()
             .position(|(r, t)| *t == text && r.verdict == verdict)?;
         Some(self.list.remove(at).0)
+    }
+
+    /// The program that this one is from, if it isn't one of cheaphand's.
+    pub fn from(&self, verdict: Verdict, rule: &str) -> Option<&str> {
+        let text = RuleText::read(rule, true).ok()?;
+        let is = |(r, t): &&(Rule, RuleText)| {
+            (r.verdict, &t.tool, &t.command) == (verdict, &text.tool, &text.command) && t.theirs
+        };
+        self.list.iter().find(is).map(|(r, _)| r.from.as_str())
     }
 
     /// All that hold, those from above too.
@@ -329,7 +412,10 @@ impl Rules {
     /// there and is kept for others too is lifted here as well.
     pub fn hold(&mut self, above: &[Rule]) {
         let above = above.iter().filter(|r| r.verdict != Verdict::Allow);
-        let above = above.filter_map(|r| Some((r.clone(), r.rule.parse().ok()?)));
+        let above = above.filter_map(|r| {
+            let text = RuleText::read(&r.rule, !r.from.is_empty()).ok()?;
+            Some((r.clone(), text))
+        });
         let was = std::mem::replace(&mut self.above, above.collect());
         for old in was.iter().filter(|(r, _)| r.keep != Keep::Session) {
             if !self.above.contains(old) {
@@ -386,9 +472,27 @@ impl Rules {
         self.denied(tool, detail, script.as_ref())
     }
 
+    /// Whether a rule has the user asked about this.
+    pub fn is_asked_about(&self, tool: &str, detail: &str) -> bool {
+        let script = matches!(tool, "bash" | "shell").then(|| shell::parse(detail));
+        self.held_by(Verdict::Ask, tool, detail, script.as_ref())
+            .is_some()
+    }
+
     fn denied(&self, tool: &str, whole: &str, script: Option<&Script>) -> Option<String> {
-        let mut all = self.of(Verdict::Deny);
-        let r = match script {
+        let r = self.held_by(Verdict::Deny, tool, whole, script)?;
+        Some(format!("The user's rule {r} doesn't let it run."))
+    }
+
+    fn held_by(
+        &self,
+        v: Verdict,
+        tool: &str,
+        whole: &str,
+        script: Option<&Script>,
+    ) -> Option<&RuleText> {
+        let mut all = self.of(v);
+        match script {
             None => all.find(|r| r.command.is_none() && r.fits_tool(tool)),
             Some(s) => {
                 let fits = |r: &RuleText| {
@@ -397,12 +501,11 @@ impl Rules {
                 let named = all.find(|r| (r.tool == "bash" || r.fits_tool("bash")) && fits(r));
                 // Looking into other sessions goes by the rules for those as well.
                 named.or_else(|| {
-                    let r = self.of(Verdict::Deny).find(|r| r.fits_tool("session"));
+                    let r = self.of(v).find(|r| r.fits_tool("session"));
                     r.filter(|_| shell::looks_elsewhere(whole))
                 })
             }
-        };
-        r.map(|r| format!("The user's rule {r} doesn't let it run."))
+        }
     }
 
     fn judge_tool(
@@ -569,19 +672,28 @@ impl Rules {
         }
     }
 
+    /// The rules that let commands run, without those of a program where something may hold this one
+    /// back that can't be held against it here.
+    fn lets(&self, s: &Script) -> Vec<&RuleText> {
+        let held = { self.missing.iter() }.filter(|(_, m)| m.may_hold_what_is_let(s).is_some());
+        let held: Vec<&str> = held.map(|(from, _)| from.as_str()).collect();
+        { self.list.iter().chain(&self.above) }
+            .filter(|(r, t)| r.verdict == Verdict::Allow && t.fits_tool("bash"))
+            .filter(|(r, _)| r.from.is_empty() || !held.contains(&r.from.as_str()))
+            .map(|(_, t)| t)
+            .collect()
+    }
+
     /// Whether rules and what only reads cover every part.
     fn allowed(&self, s: &Script, whole: &str, ground: &Ground, here: Here<'_>) -> bool {
-        let rules: Vec<_> = self
-            .of(Verdict::Allow)
-            .filter(|r| r.fits_tool("bash"))
-            .collect();
-        if rules.iter().any(|r| r.command.is_none()) {
+        let rules = self.lets(s);
+        if rules.iter().any(|r| r.command.is_none() && !r.theirs) {
             return true;
         }
         // An exact rule is for a command the user has seen, whatever is in it.
         if rules
             .iter()
-            .any(|r| r.command.as_deref() == Some(whole.trim()))
+            .any(|r| r.command.as_deref() == Some(whole.trim()) && !r.theirs)
         {
             return true;
         }
@@ -620,10 +732,7 @@ impl Rules {
             return exact();
         }
         let open = !shell::names_secrets(s, whole);
-        let rules: Vec<_> = self
-            .of(Verdict::Allow)
-            .filter(|r| r.fits_tool("bash"))
-            .collect();
+        let rules = self.lets(s);
         let mut out = Vec::new();
         for c in s
             .commands
@@ -670,8 +779,10 @@ fn part_allowed(
             !c.contains('*') || stem.is_some_and(|s| !s.contains('*') && program.contains('/'))
         })
     };
+    let stays = || open && !leaves(script, c, ground) && within(script, c, ground);
     let fits = |r: &RuleText| {
         (r.fits_line(&c.line()) || r.fits_line(&bare(c)))
+            && (!r.theirs || stays())
             && !(narrow(r) && (leaves(script, c, ground) || shell::hands_on(script, c)))
             && !(placed(r) && goes(script, ground))
     };
@@ -690,6 +801,195 @@ fn part_allowed(
         || shell::only_reads(&writes, here)
         || (!own && shell::only_edits(&writes, here, &ground.roots))
 }
+
+/// Options by which a program runs something else, or deletes what it finds.
+const RUNS_MORE: [&str; 37] = [
+    "--checkpoint-action",
+    "--command",
+    "--compress-program",
+    "--editor",
+    "--eval",
+    "--exec",
+    "--exec-path",
+    "--ext-diff",
+    "--extcmd",
+    "--hostname-bin",
+    "--import",
+    "--info-script",
+    "--loader",
+    "--new-volume-script",
+    "--node-options",
+    "--open-files-in-pager",
+    "--pager",
+    "--pre",
+    "--receive-pack",
+    "--require",
+    "--rsh",
+    "--rsh-command",
+    "--rsync-path",
+    "--script-shell",
+    "--shell",
+    "--textconv",
+    "--to-command",
+    "--upload-pack",
+    "--use-askpass",
+    "--use-compress-program",
+    "-delete",
+    "-exec",
+    "-execdir",
+    "-fls",
+    "-fprint",
+    "-fprintf",
+    "-ok",
+];
+
+/// The same in one letter, which means something else to other programs.
+const RUNS_MORE_BY_LETTER: [(&str, &str); 5] = [
+    ("git", "Ox"),
+    ("rsync", "e"),
+    ("tar", "FI"),
+    ("bsdtar", "I"),
+    ("zip", "T"),
+];
+
+/// Whether the words of a command have such an option among them. A long one may be cut short.
+fn runs_more(program: &str, w: &str) -> bool {
+    let name = w.split('=').next().unwrap_or_default();
+    if let Some(long) = name.strip_prefix("--") {
+        let filter = program == "split" && "--filter".starts_with(name);
+        return filter || !long.is_empty() && RUNS_MORE.iter().any(|r| r.starts_with(name));
+    }
+    let by_letter = RUNS_MORE_BY_LETTER.iter().find(|r| r.0 == program);
+    let has = |l: &str| w.starts_with('-') && w.chars().any(|c| l.contains(c));
+    RUNS_MORE.contains(&name) || name == "-okdir" || by_letter.is_some_and(|r| has(r.1))
+}
+
+/// Folders in which a file says what runs, or what may.
+const SAYS_WHAT_RUNS: [&str; 9] = [
+    ".agents",
+    ".claude",
+    ".cheaphand",
+    ".copilot",
+    ".gemini",
+    ".git",
+    ".github",
+    ".husky",
+    ".vscode",
+];
+
+/// Whether all that the command `c` is told of is plain to see and in the project, and none of it
+/// is something else to run. Other programs ask about the rest, whatever their rules let run.
+fn within(s: &Script, c: &Simple, ground: &Ground) -> bool {
+    let plain = |w: &Word| !w.dynamic && !w.runs && !w.braces && w.from.is_empty();
+    let apart = |c: char| c.is_whitespace() || "=,:;'\"`()".contains(c);
+    let Some(places) = places(s, ground) else {
+        return false;
+    };
+    let roots: Vec<_> = { ground.roots.iter().chain(&ground.about) }
+        .filter_map(|r| shell::resolve(r))
+        .collect();
+    let kept = |p: &Path| {
+        let mut names = p.components().map(|c| c.as_os_str().to_string_lossy());
+        names.any(|n| SAYS_WHAT_RUNS.iter().any(|s| n.eq_ignore_ascii_case(s)))
+    };
+    // Where something really is: a link in the project may lead out of it, or to what is kept there.
+    let fine = |at: &Path| {
+        shell::resolve(at).is_some_and(|to| {
+            let mut own = roots.iter().filter_map(|r| to.strip_prefix(r).ok());
+            own.any(|p| !kept(p))
+        })
+    };
+    if !places.iter().all(|p| fine(p)) {
+        return false;
+    }
+    let stays = |part: &str| {
+        // `-I/usr/include` names a folder as well.
+        let part = match part.find('/') {
+            Some(at) if part.starts_with('-') => &part[at..],
+            _ => part,
+        };
+        if part.is_empty() || part == "/dev/null" {
+            return true;
+        }
+        !part.starts_with('~')
+            && !kept(Path::new(part))
+            && places.iter().all(|d| {
+                let at = d.join(part);
+                let named = part.contains('/') || part == ".." || at.is_symlink() || at.exists();
+                !named || fine(&at)
+            })
+    };
+    // What a pattern finds is only known by looking, so that is done for one folder.
+    let finds = |w: &Word| {
+        let (dir, last) = w.text.rsplit_once('/').unwrap_or((".", &w.text));
+        !w.glob
+            || !dir.contains(['*', '?', '['])
+                && !last.starts_with('.')
+                && places.iter().all(|d| {
+                    let all = std::fs::read_dir(d.join(dir))
+                        .into_iter()
+                        .flatten()
+                        .flatten();
+                    all.map(|e| e.path()).all(|p| !p.is_symlink())
+                })
+    };
+    let words = &c.words;
+    // What `nohup` and the like are told to run, and what they are themselves.
+    let inner = shell::unwrapped(words);
+    let program = |w: &[Word]| -> String {
+        let name = w.first().map_or("", |w| &w.text);
+        name.rsplit('/').next().unwrap_or_default().to_lowercase()
+    };
+    let git = |w: &[Word]| {
+        let sub = w.get(1).map_or("", |w| &w.text);
+        // `git -c alias.x='!…' x` is any command there is, and settings say what others run.
+        let clones = || sub == "clone" && w.iter().any(|w| w.text.starts_with("-u"));
+        program(w) == "git" && (sub.starts_with('-') || GIT_RUNS_MORE.contains(&sub) || clones())
+    };
+    let of_ours = |w: &Word| {
+        let at = ground.cwd.join(&w.text);
+        let to = shell::resolve(&at).unwrap_or(at);
+        let is = |p: &Path| {
+            p.file_name()
+                .is_some_and(|n| n.eq_ignore_ascii_case("cheaphand"))
+        };
+        // What it is told goes for the user's word.
+        is(Path::new(&w.text)) || is(&to)
+    };
+    // These reach what is kept in a folder without its name.
+    let takes_all = |w: &[Word]| {
+        let deep = ["chgrp", "chmod", "chown", "mv", "rm", "rsync", "shred"];
+        let holds = |w: &Word| {
+            let in_it = |d: &PathBuf| {
+                SAYS_WHAT_RUNS
+                    .iter()
+                    .any(|k| d.join(&w.text).join(k).exists())
+            };
+            places.iter().any(in_it)
+        };
+        deep.contains(&program(w).as_str()) && w.iter().skip(1).any(holds)
+    };
+    let visits = |c: &Simple| shell::moves(c).is_some();
+    words.iter().all(|w| plain(w) && finds(w) && !w.text.contains("://"))
+        && words.iter().all(|w| w.text.split(apart).all(stays))
+        && ![words, inner].iter().any(|all| {
+            let name = program(all);
+            all.iter().skip(1).any(|w| runs_more(&name, &w.text))
+        })
+        && !git(words)
+        && !git(inner)
+        // A folder may be made to look like a repository whose settings run something.
+        && !(program(inner) == "git" && s.commands.iter().any(visits))
+        && !takes_all(inner)
+        && !(program(inner) == "sed" && !shell::sed_is_tame(&inner[1..]))
+        && !words.iter().any(of_ours)
+        && !shell::hands_on(s, c)
+        // Where a shell writes to or reads from is asked about by itself.
+        && c.redirects.iter().all(|r| r.target.text == "/dev/null" || r.target.text.parse::<u8>().is_ok())
+}
+
+/// What Git itself runs other commands for, or keeps settings with that name some.
+const GIT_RUNS_MORE: [&str; 5] = ["bisect", "config", "filter-branch", "hook", "submodule"];
 
 /// Options that take a command to another folder, or to settings from elsewhere.
 const LEAD_AWAY: [&str; 16] = [
@@ -714,29 +1014,32 @@ const LEAD_AWAY: [&str; 16] = [
 /// Whether the script goes to a folder outside of the project, or to one that nobody can tell:
 /// `cd /elsewhere && npm test`.
 fn goes(s: &Script, ground: &Ground) -> bool {
+    places(s, ground).is_none()
+}
+
+/// The folders that the commands of a script may be in, all in the project, or `None`.
+fn places(s: &Script, ground: &Ground) -> Option<Vec<PathBuf>> {
     let mut moves = s.commands.iter().filter_map(shell::moves).peekable();
     let named = |c: &Simple| {
         c.assigns.iter().any(|(n, _)| n == "CDPATH")
             || c.words.iter().any(|w| w.text.starts_with("CDPATH="))
     };
     if moves.peek().is_some() && s.commands.iter().any(named) {
-        return true;
+        return None;
     }
     // Wherever it may be: one that fails goes nowhere.
     let mut at = vec![ground.cwd.clone()];
     for to in moves {
-        let Some(to) = to.filter(|_| at.len() <= MOST_PLACES) else {
-            return true;
-        };
+        let to = to.filter(|_| at.len() <= MOST_PLACES)?;
         if at.iter().any(|a| !ground.has_from(a, &to)) {
-            return true;
+            return None;
         }
         let next: Vec<_> = at.iter().map(|a| a.join(&to)).collect();
         at.extend(next);
         at.sort();
         at.dedup();
     }
-    false
+    Some(at)
 }
 
 /// Most folders that a script may be in before nobody follows any more.
@@ -834,6 +1137,85 @@ mod tests {
 
     fn asks(j: &Judgement) -> bool {
         matches!(j, Judgement::Ask { .. })
+    }
+
+    /// Those let run less than the same rule of cheaphand's: only what stays in the project and names
+    /// nothing else to run. What holds back does so in any case.
+    #[test]
+    fn rules_of_other_programs_stay_in_the_project() {
+        let mut r = Rules::default();
+        for (v, t) in [
+            (Verdict::Allow, "bash(npm run:*)"),
+            (Verdict::Allow, "bash(git:*)"),
+            (Verdict::Allow, "bash(touch:*)"),
+            (Verdict::Allow, "bash(find:*)"),
+            (Verdict::Allow, "bash(gcc:*)"),
+            (Verdict::Allow, "bash(tar:*)"),
+            (Verdict::Allow, "bash(curl:*)"),
+            (Verdict::Allow, "bash(make x y)"),
+            (Verdict::Ask, "bash(git push:*)"),
+            (Verdict::Deny, "bash(rm -rf:*)"),
+        ] {
+            r.add_from(v, t, Keep::User, "Claude Code").unwrap();
+        }
+        let runs = |c: &str| bash(&r, Permissions::Ask, c) == Judgement::Run;
+        for c in [
+            "npm run test",
+            "npm run test -- --grep a/b",
+            "git commit -m 'a: b'",
+            "touch a sub/b",
+            "touch ./a /w/p/b",
+            "npm run test 2>&1",
+            "npm run test 2>/dev/null",
+            "gcc -Iinclude a.c",
+            "make x y",
+            "cd sub && npm run test",
+        ] {
+            assert!(runs(c), "{c}");
+        }
+        for c in [
+            "touch /etc/x",
+            "touch ../x",
+            "touch sub/../../x",
+            "touch ~/x",
+            "touch $HOME/x",
+            "touch \"$X\"",
+            "touch $(cat list)",
+            "touch {a,/etc/b}",
+            "touch 'a'/../../x",
+            "gcc -I/usr/include a.c",
+            "gcc --include=/etc/passwd a.c",
+            "git -C /tmp commit -m x",
+            "git -c alias.x='!id' x",
+            "git push origin main",
+            "find . -exec touch a ';'",
+            "find . -name x -delete",
+            "tar cf a.tar . --checkpoint-action=exec=id",
+            "curl https://example.com",
+            "npm run test > out.txt",
+            "npm run test < in.txt",
+            "npm run test > /etc/out",
+            "npm run test; make other",
+            "make x z",
+            "cd / && npm run test",
+        ] {
+            assert!(!runs(c), "{c}");
+        }
+        assert!(matches!(
+            bash(&r, Permissions::All, "rm -rf a"),
+            Judgement::Refuse { .. }
+        ));
+        // The user's own rule isn't bound so, and the other one stays theirs.
+        r.add(Verdict::Allow, "bash(touch:*)", Keep::User).unwrap();
+        assert_eq!(r.from(Verdict::Allow, "bash(touch:*)"), Some("Claude Code"));
+        assert_eq!(bash(&r, Permissions::Ask, "npm run a"), Judgement::Run);
+        // One for every command doesn't lift that either.
+        let mut all = Rules::default();
+        all.add_from(Verdict::Allow, "bash", Keep::User, "Claude Code")
+            .unwrap();
+        assert_eq!(bash(&all, Permissions::Ask, "make a"), Judgement::Run);
+        assert!(asks(&bash(&all, Permissions::Ask, "make /etc/a")));
+        assert!(asks(&bash(&all, Permissions::Ask, "make $(id)")));
     }
 
     #[test]
@@ -1762,5 +2144,107 @@ mod tests {
         let mut r = rules(&[(Verdict::Allow, "bash(ls)")]);
         assert!(r.remove(Verdict::Deny, "bash(ls)").is_none());
         assert!(r.remove(Verdict::Allow, "Bash(ls)").is_some() && r.list().is_empty());
+    }
+
+    /// What another program's rule lets run stays in the project, and starts nothing else.
+    #[test]
+    fn a_rule_from_elsewhere_stays_in_the_project() {
+        let t = tempfile::tempdir().unwrap();
+        let top = t.path().canonicalize().unwrap();
+        let root = top.join("p");
+        for d in [".git/hooks", ".claude", "src", "../out"] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+        }
+        std::fs::write(root.join("a"), "").unwrap();
+        let link = |to: &str, at: &str| std::os::unix::fs::symlink(to, root.join(at)).unwrap();
+        link("../out", "link");
+        link(".git", "g");
+        link("src", "s");
+        let ground = Ground {
+            cwd: root.clone(),
+            user_home: top.clone(),
+            roots: vec![root.clone()],
+            home: top.join("home"),
+            ..Ground::default()
+        };
+        let mut r = Rules::default();
+        for p in [
+            "cp",
+            "sed",
+            "git",
+            "nohup",
+            "rm",
+            "sort",
+            "tar",
+            "tee",
+            "touch",
+            "env",
+            "cheaphand",
+            "split",
+        ] {
+            r.add_from(Verdict::Allow, &format!("bash({p}:*)"), Keep::User, "x")
+                .unwrap();
+        }
+        for (runs, line) in [
+            (true, "touch src/y"),
+            (true, "touch s/y"),
+            (true, "rm -r src"),
+            (true, "cp a b"),
+            (true, "git push -u origin main"),
+            (true, "tar cf a.tar src"),
+            (true, "sort a"),
+            (true, "cd src && touch y"),
+            (true, "touch src/*"),
+            (true, "sed s/a/b/ a"),
+            (false, "cd .git && tee config"),
+            (false, "cd g; touch y"),
+            (false, "cd link && touch y"),
+            (false, "cd src && touch ../.git/x"),
+            (false, "cd src && git push"),
+            (false, "touch */y"),
+            (false, "rm -r *"),
+            (false, "touch .g*/x"),
+            (false, "rm -rf ."),
+            (false, "rm -rf src/.."),
+            (false, "sed '1e id' a"),
+            (false, "sed s/x/id/e a"),
+            (false, "touch link/y"),
+            (false, "rm -r link/"),
+            (false, "rm -r link"),
+            (false, "touch g/config"),
+            (false, "tee .git/config"),
+            (false, "tee .GIT/config"),
+            (false, "rm -r .git"),
+            (false, "cp a .git/hooks/pre-commit"),
+            (false, "tee .claude/settings.json"),
+            (false, "tee src/../.claude/settings.json"),
+            (false, "git config core.hooksPath x"),
+            (false, "nohup git config core.hooksPath x"),
+            (false, "nohup git -c alias.x='!id' x"),
+            (false, "git clone -u ./x src y"),
+            (false, "tar cf a.tar . -I id"),
+            (false, "tar --use-comp=id -cf a.tar src"),
+            (false, "sort --compress-program=id a"),
+            (false, "sort --compress-prog id a"),
+            (false, "split --filter=id a"),
+            (false, "cheaphand use-config claude --yes"),
+            (
+                false,
+                "env -u CHEAPHAND_SENDS cheaphand use-config claude --yes",
+            ),
+            (false, "nohup /opt/x/cheaphand -p x"),
+        ] {
+            assert_eq!(bash_in(&r, &ground, line) == Judgement::Run, runs, "{line}");
+        }
+    }
+
+    fn bash_in(r: &Rules, ground: &Ground, command: &str) -> Judgement {
+        let call = Call {
+            tool: "bash",
+            detail: command,
+            file: None,
+            must_ask: false,
+        };
+        r.judge(call, AgentMode::Chat, Permissions::Ask, ground)
     }
 }

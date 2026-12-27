@@ -4,12 +4,13 @@
 use std::path::Path;
 
 use cheaphand_core::{
-    Config, InstallError, Kit, Plugin, Skill, SkillFrom, add_plugin, is_own_plugin, plugin_source,
-    remove_plugin, switch_plugin, switch_skill, updatable_plugins, update_plugin,
+    Config, InstallError, Kit, Plugin, Skill, SkillFrom, Tool, add_plugin, drop_use, is_own_plugin,
+    look_at_uses, plugin_source, remove_plugin, switch_plugin, switch_skill, take_use,
+    updatable_plugins, update_plugin,
 };
 use cheaphand_protocol::{
     PluginAdded, PluginEntry, PluginList, PluginOffer, PluginsUpdated, RpcError, SkillEntry,
-    SkillList,
+    SkillList, UseList,
 };
 
 pub(crate) fn entry(home: &Path, p: &Plugin, on: bool) -> PluginEntry {
@@ -35,6 +36,7 @@ pub(crate) fn entry(home: &Path, p: &Plugin, on: bool) -> PluginEntry {
         tools: p.ways.tools.iter().map(|t| t.name.clone()).collect(),
         mcp_servers: p.mcp.keys().cloned().collect(),
         hooks: p.hooks.len(),
+        theirs: p.theirs.to_owned(),
         unused: p.unused.iter().map(|u| (*u).to_owned()).collect(),
     }
 }
@@ -46,6 +48,34 @@ pub(crate) fn plugins(home: &Path, k: &Kit) -> PluginList {
     let mut plugins: Vec<_> = on.chain(off).collect();
     plugins.sort_by(|a, b| a.name.cmp(&b.name));
     PluginList { plugins }
+}
+
+/// The programs whose setup can be used here, with what would come along.
+pub(crate) fn uses(c: &Config) -> UseList {
+    UseList {
+        programs: look_at_uses(c),
+    }
+}
+
+/// `shown` is what the user saw of it, so that nothing else is turned on.
+pub(crate) fn switch_use(
+    c: &Config,
+    name: &str,
+    on: bool,
+    shown: Option<&str>,
+) -> Result<(), RpcError> {
+    let tool = Tool::of(name)
+        .ok_or_else(|| RpcError::bad(format!("cheaphand can't use the setup of {name:?}.")))?;
+    let done = match (on, shown) {
+        (true, None) => {
+            return Err(RpcError::bad(
+                "use.set: \"seen\" has to be what use.list gave of it.",
+            ));
+        }
+        (true, _) => take_use(c, tool, shown),
+        _ => drop_use(c, tool),
+    };
+    done.map_err(|e| RpcError::failed(format!("{e}.")))
 }
 
 pub(crate) fn skills(k: &Kit) -> SkillList {

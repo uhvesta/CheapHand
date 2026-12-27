@@ -302,6 +302,8 @@ struct Engine {
     /// Whoever opened it said how many credits it may use.
     own_limit: bool,
     hook_dirs: Vec<PathBuf>,
+    /// The runtime still has what is gone by now, until the session is opened there anew.
+    outdated: bool,
     kit: Arc<Kit>,
     origin: Origin,
     /// When it was begun.
@@ -375,7 +377,8 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         Some(_) => s.cwd.clone(),
         None => kit.place.root().to_owned(),
     };
-    let c = kit.settings.take().unwrap_or(user);
+    let mut c = kit.settings.take().unwrap_or(user);
+    let lent = c.borrow_settings(&kit.lent, &kit.used);
     let config = c.path();
     let config = config.display();
     let program = find_runtime(&c, &s.env).ok_or_else(|| {
@@ -490,8 +493,9 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         }
     }
     s.env = s.env.shared();
+    let mut env_of_runtime = s.env.clone();
     let hook_dirs = kit
-        .hooks(&c.home)
+        .hooks(&c.home, &mut env_of_runtime)
         .map_err(|e| CantStart(format!("The plugins' hooks can't be prepared: {e}.")))?;
     kit.notes.extend(
         c.notes
@@ -500,7 +504,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
             .cloned()
             .collect::<Vec<_>>(),
     );
-    if !kit.place.trusted && kit.place.has_project_files() {
+    if !kit.place.trusted && kit.place.has_project_files(&c.uses) {
         let text = "This folder's instructions, skills, plugins and servers are not loaded, because it isn't trusted. Use /trust, or start with --trust.";
         kit.notes.push(text.to_owned());
     }
@@ -639,6 +643,13 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         (Verdict::Ask, Keep::Project, &ask),
         (Verdict::Deny, Keep::Project, &deny),
     ]);
+    for r in &kit.their_rules {
+        // One that can't be read was left out.
+        let _ = core.rules.add_from(r.verdict, &r.rule, r.keep, &r.from);
+    }
+    for (from, missing) in &kit.missing {
+        core.rules.lack(from, missing.clone());
+    }
     for (verdict, list) in [
         (Verdict::Allow, &s.allow),
         (Verdict::Ask, &s.ask),
@@ -665,6 +676,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
     if let Some(most) = main.map(|m| s.bounds.unwrap_or_else(|| saved(m))) {
         core.bound(most, &mut Fx::default());
     }
+    core.lent = lent;
     core.begin_in(s.mode.unwrap_or(if fresh { c.mode } else { old.mode }));
     core.own = load_own(&c.home, &s.resume);
     core.was_over = old.unfinished == Some(false);
@@ -731,7 +743,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
     let needs = Needs {
         program,
         home: c.home.clone(),
-        env: s.env.clone(),
+        env: env_of_runtime.shared(),
         signs_in: provider.is_none(),
         whole: !hook_dirs.is_empty(),
     };
@@ -758,6 +770,7 @@ pub fn start(mut s: Start) -> Result<Agent, CantStart> {
         settings: None,
         own_limit: s.most_credits.is_some(),
         hook_dirs,
+        outdated: false,
         kit: Arc::new(kit),
         origin,
         created,
@@ -998,7 +1011,7 @@ impl Engine {
                     event.event_type.as_str(),
                     "assistant.turn_start" | "permission.requested"
                 ) {
-                    self.look_at_servers();
+                    self.look_at_servers().await;
                 }
                 if matches!(
                     event.event_type.as_str(),
@@ -1086,7 +1099,7 @@ impl Engine {
     async fn command(&mut self, c: Command) {
         match c {
             Command::Run { name, args } => {
-                self.look_at_servers();
+                self.look_at_servers().await;
                 let text = if name == INTENT
                     && (self.core.beside.is_some() || self.core.opts.intent)
                 {
@@ -1191,7 +1204,7 @@ impl Engine {
             | Command::Diff { .. } => self.travel(c).await,
             Command::Prompt { text, queue } => {
                 self.know_images(&text);
-                self.look_at_servers();
+                self.look_at_servers().await;
                 let with = self.also_named(&text, "");
                 self.with_core(|core, now, fx| core.prompt(text, &with, queue, now, fx))
                     .await;
@@ -1255,7 +1268,7 @@ impl Engine {
         }
         match off {
             Some(off) => self.servers_are_off(off),
-            None => self.look_at_servers(),
+            None => self.look_at_servers().await,
         }
         self.with_core(|core, now, fx| core.command(c, now, fx))
             .await;
@@ -1263,7 +1276,7 @@ impl Engine {
 
     /// Goes by what the settings say by now of MCP servers, of credits and of the cache. Another
     /// session may have changed them, or `cheaphand mcp`, or the user in the file.
-    fn look_at_servers(&mut self) {
+    async fn look_at_servers(&mut self) {
         if let Some(why) = self.warmth.look(&self.c.home) {
             self.tell(Event::Note { text: why });
         }
@@ -1280,8 +1293,10 @@ impl Engine {
         if !self.own_limit {
             self.core.opts.most_credits = c.most_credits;
         }
-        if c.servers_off != self.core.servers.off {
-            self.servers_are_off(c.servers_off);
+        self.stop_using(&c).await;
+        let off = self.with_gone(c.servers_off);
+        if off != self.core.servers.off {
+            self.servers_are_off(off);
         }
     }
 
@@ -1319,6 +1334,9 @@ impl Engine {
 
     /// Does what the core of session `who` wants done.
     async fn apply(&mut self, who: &str, mut fx: Fx) {
+        if let Some(core) = self.core_of_mut(who) {
+            core.let_go(&mut fx);
+        }
         let mine = who == self.core.session;
         let has = |f: fn(&Event) -> bool| fx.events.iter().any(f);
         let save = has(|e| {
@@ -1438,7 +1456,7 @@ impl Engine {
             };
             let model = tier_of(&model).0.to_owned();
             let (who, cwd) = (who.to_owned(), self.core.ground.cwd.clone());
-            let off = self.servers_of_copilot();
+            let off = self.c.theirs.servers_of_copilot(&self.c.home);
             tokio::spawn(async move {
                 let id = j.id.clone();
                 let (verdict, used) = judge(client, model, provider, j, &cwd, off).await;
@@ -1680,7 +1698,7 @@ impl Engine {
         if off.all {
             mcp_off.push(RUNTIMES_OWN.to_owned());
         }
-        mcp_off.extend(self.servers_of_copilot());
+        mcp_off.extend(self.c.theirs.servers_of_copilot(&self.c.home));
         for name in core.tools.named_servers() {
             if off.has(name) && !child && !wakes {
                 self.tell(Event::Note {

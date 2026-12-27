@@ -71,13 +71,16 @@ What these change holds for the sessions that are opened from then on. An open o
 
 | Method | Parameters | Result |
 |---|---|---|
-| `plugin.list` | `cwd` | `plugins`, those that are switched off too: `name`, `description`, `version`, `root`, `project` (it comes with the project, which is trusted), `on`, `own` (it is in CheapHand's folder and can be removed), `source` (where it came from, if that is known; only then can it be updated), what it `brings` in words, the names of its `skills`, `agents`, `commands`, `profiles`, `tools` and `mcp_servers`, how many files of `hooks` it has, and what of it is `unused` here |
+| `plugin.list` | `cwd` | `plugins`, those that are switched off too: `name`, `description`, `version`, `root`, `project` (it comes with the project, which is trusted), `on`, `own` (it is in CheapHand's folder and can be removed), `theirs` (the program that it is set up in, for one that is here by `use.set`), `source` (where it came from, if that is known; only then can it be updated), what it `brings` in words, the names of its `skills`, `agents`, `commands`, `profiles`, `tools` and `mcp_servers`, how many files of `hooks` it has, and what of it is `unused` here |
 | `plugin.add` | `source`: a folder, `OWNER/REPO` on GitHub with `:PATH` or `#BRANCH` after it, a Git address, or `NAME@` and any of these for one that a marketplace offers. `cwd` (optional) is where a folder is looked for | `plugin`, as in the list, and `notes`: what its user should know, such as that it runs programs. If `source` is a marketplace, nothing is added, and `offers` has the `name` and `description` of each plugin to pick from |
 | `plugin.update` | `name`, or nothing for all | the names of those that were `updated` and of those that are the `same`, and `failed`: why the others are as they were |
 | `plugin.remove` | `name` | |
 | `plugin.switch` | `name`, `on` | |
 | `skill.list` | `cwd` | `skills`, those that are switched off too: `name`, `description`, `path`, `on`, `told` (the model is told of it), `named` (the user can run it by name), `from` (`user`, `project`, `plugin`, `cheaphand`, or the program that the user has its plugin in, such as `Claude Code`) and the name of that `plugin` |
 | `skill.switch` | `name`, `on` | |
+
+| `use.list` | | `programs`: Copilot CLI, Claude Code and Antigravity, whose setup can be used here. Each has a `name` (`copilot`, `claude`, `agy`), a `title`, `at` (its folder, or empty where it isn't set up), `on`, and its `parts`: `kind` (`runs` starts a program, `allows` lets something run without asking, `holds` asks or forbids, `words`, and `left`, which isn't used here), `name`, `about` with keys covered, and `new` where the user hasn't said yes to it yet. `waits` is how many are new, and `seen` stands for all that needs a yes as it is now |
+| `use.set` | `name`, `on`, and to turn it on `seen`, as it was given with what the user was shown | as `use.list`. If the setup was changed since, nothing is turned on. Sessions that are open stop using what is turned off, and say so in a `note` |
 
 Skills are added with `plugin.add`, for a folder with skills and nothing else is a plugin, and removed with their plugin.
 
@@ -244,7 +247,7 @@ Each is a notification `event`, whose `params` have `session` and `event`, the n
 
 | Event | Fields | |
 |---|---|---|
-| `ready` | `model`, `effort`, `mode`, `permissions`, `cwd`, `resumed` | The session takes messages |
+| `ready` | `model`, `effort`, `mode`, `permissions`, `cwd`, `resumed`, `lent` | The session takes messages. `lent` names those of `model` and `mode` that are so because another program's settings say it, and is left out where none is |
 | `user` | `text` | A message was sent, by any client |
 | `sent` | `at` | When that was, in milliseconds of Unix time |
 | `busy`, `idle` | `aborted` (of `idle`) | The model's turn begins and ends |
@@ -278,7 +281,7 @@ Each is a notification `event`, whose `params` have `session` and `event`, the n
 | `moved` | `to`, `how` (`fork`, `rewind`, `back`), `text` | The copy is the session `to`, for the front end that asked to open with `resume`. The old one stays as it is. `text` is the message a rewind went back to |
 | `model_changed` | `id`, `effort`, `waited` | With `waited` it was asked for a while ago |
 | `mode` | `mode`, `permissions` | Either has changed |
-| `rules` | `list` of `verdict`, `rule`, `keep` | The rules in force |
+| `rules` | `list` of `verdict`, `rule`, `keep`, and `from` for one that is another program's | The rules in force |
 | `pull` | `pull` (`name`, `title`, `base`, `state`, `head`: the commit that the checkout has, `latest`: the one on GitHub, `newer`, `rewritten`) | The pull request that the session was opened for, when it is opened and whenever something is new |
 | `intent` | `text`, `state` (`none`, `pinned`, `held`, `cleared`), `draft` | |
 | `goal` | `text`, `state` (`on`, `paused`, `met`, `impossible`, `off`), `turns`, `why` | |

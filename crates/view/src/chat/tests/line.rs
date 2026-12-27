@@ -178,6 +178,7 @@ fn a_new_session_waits_for_the_turn_and_gets_what_was_said_after_it() {
         resumed: false,
         mode: AgentMode::Chat,
         permissions: Permissions::Ask,
+        lent: Vec::new(),
     });
     let told = t.told();
     assert_eq!(method(&told), ["session.prompt"]);

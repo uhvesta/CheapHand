@@ -82,6 +82,7 @@ mod tests {
             verdict: Verdict::Allow,
             rule: rule.into(),
             keep,
+            from: String::new(),
         };
         keep_rule(&c(), a, &rule("bash(make:*)", Keep::Project), false).unwrap();
         keep_rule(&c(), a, &rule("bash(make:*)", Keep::Project), false).unwrap();

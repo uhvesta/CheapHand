@@ -17,5 +17,6 @@ pub use pastes::{
 };
 pub use summary::read_summary;
 pub use words::{
-    ago, bytes, count, credits, cut, cut_bytes, duration, first_line, one_line, plural, span, tilde,
+    ago, bytes, count, credits, cut, cut_bytes, duration, first_line, one_line, plain_rule, plural,
+    span, tilde,
 };

@@ -701,6 +701,7 @@ mod tests {
                 resumed: false,
                 mode: AgentMode::Chat,
                 permissions: Permissions::Ask,
+                lent: Vec::new(),
             };
             b.happened(session, ready.into());
         }

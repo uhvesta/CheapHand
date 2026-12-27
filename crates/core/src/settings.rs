@@ -121,6 +121,7 @@ pub static SETTINGS: &[Setting] = &[
     setting("plugins", List, "", &[], "Paths of plugins, or of folders that hold some, besides those that /plugins has put in."),
     setting("plugins_off", List, "", &[], "Plugins that are switched off, by name. /plugins does the same."),
     setting("skills_off", List, "", &[], "Skills that are switched off, by name. /skills does the same."),
+    setting("use_config", List, "", &["copilot", "claude", "agy"], "Other programs whose setup is used here too: copilot, claude or agy, for Copilot CLI, Claude Code and Antigravity. Where two have something of the same name, the first in this list has it. /use-config shows what comes along and turns it on; without that nothing is used that starts a program or runs without asking."),
     setting("machines", List, "", &[], "Other machines whose sessions show beside those here, as ssh knows them: a name of ~/.ssh/config or user@box."),
     setting("move_sessions", Flag, "false", &[], "Let sessions move between this machine and others over ssh, with their code: /move. It has to be on on both machines."),
     setting("trusted", List, "", &[], "Folders whose instructions, skills, plugins and servers may be loaded."),
@@ -165,6 +166,9 @@ impl Setting {
             }
             "notify_on" if each().any(|x| !NOTICES.contains(&x)) => {
                 Err(SettingError::Choice(self.key, NOTICES.join(", ")))
+            }
+            "use_config" if each().any(|x| crate::theirs::Tool::of(x).is_none()) => {
+                Err(SettingError::Choice(self.key, self.choices.join(", ")))
             }
             "machines" if each().any(|x| x.starts_with('-') || x.contains(char::is_whitespace)) => {
                 Err(wrong(

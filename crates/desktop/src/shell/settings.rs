@@ -594,6 +594,7 @@ impl Shell {
                     "plugins_off" => "plugins".to_owned(),
                     "skills_off" => "skills".to_owned(),
                     "mcp_off" => "mcp".to_owned(),
+                    "use_config" => "use-config".to_owned(),
                     _ => String::new(),
                 };
                 button(shown)

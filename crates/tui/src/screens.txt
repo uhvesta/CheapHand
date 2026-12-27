@@ -798,11 +798,11 @@ $ cargo test  4.2s · 30 lines
 
 
 
-
 › /compact      put the conversation aside, with a summary or your ow…
   /context      what fills the context
   /copy         copy an answer, part of it, or this session's ID
   /uncompact    put back what the last /compact put aside
+  /use-config   use what you have set up in Copilot CLI, Claude Code …
 ╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
 ┃ /co
 ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀

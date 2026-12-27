@@ -382,6 +382,60 @@ async fn servers_are_turned_off_for_good() {
     assert!(!w.read("home/config.json").contains("mcp_off"));
 }
 
+/// What another program has set up is used after a yes, which only the user gives.
+#[tokio::test]
+async fn the_setup_of_another_program_is_used_after_a_yes() {
+    let script = Script::new([bash("cheaphand use-config claude --yes"), says("ok")]);
+    let Some(w) = World::new(script).await else {
+        return;
+    };
+    let says_of = async |args: &[&str]| {
+        let o = cheaphand(&w, args).await;
+        (
+            o.status.success(),
+            format!("{}{}", text(&o.stdout), text(&o.stderr)),
+        )
+    };
+    let (ok, said) = says_of(&["use-config", "claude"]).await;
+    assert!(
+        !ok && said.contains("Claude Code isn't set up on this machine"),
+        "{said}"
+    );
+    let theirs =
+        json!({"mcpServers": {"notes": {"command": "notes", "env": {"NOTES_KEY": "hush"}}}});
+    w.write(".claude.json", &theirs.to_string());
+    let rules = json!({"permissions": {"allow": ["Bash(npm test:*)"]}});
+    w.write(".claude/settings.json", &rules.to_string());
+    let (_, said) = says_of(&["use-config"]).await;
+    assert!(
+        said.contains("claude: Claude Code, off, in ~/.claude"),
+        "{said}"
+    );
+    // Nobody is there to say yes, and its agent can't.
+    let (ok, said) = says_of(&["use-config", "claude"]).await;
+    assert!(!ok && said.contains("--yes"), "{said}");
+    assert!(
+        said.contains("server: notes with NOTES_KEY") && !said.contains("hush"),
+        "{said}"
+    );
+    says_of(&["-p", "go", "--yolo"]).await;
+    let told = w.model.last("tool", None);
+    assert!(told.contains("is up to the user"), "{told}");
+    assert!(!says_of(&["mcp"]).await.1.contains("notes: "));
+    let (ok, said) = says_of(&["use-config", "claude", "--yes"]).await;
+    assert!(
+        ok && said.contains("New sessions use the setup of Claude Code"),
+        "{said}"
+    );
+    let (_, said) = says_of(&["mcp"]).await;
+    assert!(said.contains("notes: notes"), "{said}");
+    let (_, said) = says_of(&["use-config", "claude", "show"]).await;
+    assert!(said.contains("Runs without asking\n  npm test …"), "{said}");
+    let (ok, _) = says_of(&["use-config", "claude", "off"]).await;
+    assert!(ok && !w.read("home/config.json").contains("use_config"));
+    assert!(!says_of(&["mcp"]).await.1.contains("notes: "));
+}
+
 #[tokio::test]
 async fn doctor_finds_everything() {
     let Some(w) = World::new(Script::new([])).await else {

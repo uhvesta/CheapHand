@@ -113,6 +113,7 @@ pub use store::{
     read_about, save_about, session_dir, sessions_beside, sweep_output, time_of, write_session,
     write_session_as,
 };
+pub use theirs::{Tool, UseError, drop_use, look_at_uses, take_use};
 pub use tidy::{ask_away, is_agents_own, take_away, why_kept, with_handed};
 pub use unlisted::keep_all_out;
 pub use worktree::{

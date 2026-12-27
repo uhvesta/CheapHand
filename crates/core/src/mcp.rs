@@ -11,6 +11,7 @@ use crate::install::switch;
 use crate::json::Json;
 use crate::plugins::Plugin;
 use crate::served::key_of;
+use crate::theirs::{Source, Tool, Used, with_env};
 
 /// The servers that the user turned off. Only the user's own settings say so, by name, so it holds
 /// for one of that name wherever it comes from.
@@ -110,29 +111,28 @@ impl Runs {
 pub(crate) const OWN_PART: &str = "cheaphand";
 
 /// The files a repository keeps servers in, and the key each holds them under.
-const PROJECT_FILES: [(&str, &str); 3] = [
+pub(crate) const PROJECT_FILES: [(&str, &str); 3] = [
     (".mcp.json", "mcpServers"),
     (".github/mcp.json", "mcpServers"),
     (".vscode/mcp.json", "servers"),
 ];
 
 /// Every configured server by name as the runtime takes it. A setting in `config.json` wins over a
-/// repository's of the same name, and those of plugins come last. Those that the user turned off are
-/// among them, to be turned on again. `notes` gets a line for each other server that is left out.
+/// repository's of the same name, then come those of plugins, and last those of other programs that
+/// are in use. Those that the user turned off are among them, to be turned on again. `notes` gets a
+/// line for each other server that is left out.
 pub(crate) fn mcp_servers(
     c: &Config,
     env: &Env,
     root: &Path,
     trusted: bool,
     plugins: &[Plugin],
+    used: &[Used],
     notes: &mut Vec<String>,
 ) -> Map<String, Value> {
-    let mut found: Vec<(String, Value)> = c
-        .mcp
-        .as_object()
-        .into_iter()
-        .flatten()
-        .map(|(n, v)| (n.clone(), v.clone()))
+    // By name, with where it is from, and the plugin that brings it.
+    let mut found: Vec<(String, Value, &str, &str)> = { c.mcp.as_object().into_iter().flatten() }
+        .map(|(n, v)| (n.clone(), v.clone(), "", ""))
         .collect();
     let own = found.len();
     if trusted {
@@ -141,20 +141,41 @@ pub(crate) fn mcp_servers(
                 continue;
             };
             match serde_json::from_str::<Value>(&text) {
-                Ok(v) => found.extend(v.members(key).map(|(n, v)| (n.clone(), v.clone()))),
+                Ok(v) => {
+                    let all = v
+                        .members(key)
+                        .map(|(n, v)| (n.clone(), v.clone(), file, ""));
+                    found.extend(all);
+                }
                 Err(e) => notes.push(format!(
                     "{file} isn't valid JSON ({e}), so its MCP servers are left out."
                 )),
             }
         }
     }
-    found.extend(plugins.iter().flat_map(|p| p.mcp.clone()));
+    for u in used {
+        let all = u.project.servers.iter();
+        found.extend(all.map(|s| (s.name.clone(), s.def.clone(), u.tool.title(), "")));
+    }
+    let of = |theirs: &'static str| {
+        let some = plugins.iter().filter(move |p| p.theirs == theirs);
+        some.flat_map(move |p| {
+            let own = p.mcp.clone().into_iter();
+            own.map(move |(n, v)| (n, v, theirs, p.name.as_str()))
+        })
+    };
+    found.extend(of(""));
+    for u in used {
+        let all = u.user.servers.iter();
+        found.extend(all.map(|s| (s.name.clone(), s.def.clone(), u.tool.title(), "")));
+        found.extend(of(u.tool.title()));
+    }
     // The names by which the servers of plugins know the project.
     let mut env = env.clone();
     env.entry("CLAUDE_PROJECT_DIR".to_owned())
         .or_insert_with(|| root.display().to_string());
     let mut out = Map::new();
-    for (i, (name, v)) in found.into_iter().enumerate() {
+    for (i, (name, v, from, plugin)) in found.into_iter().enumerate() {
         // In the user's own settings that is their word on the name.
         if out.contains_key(&name) || (i >= own && v.flag("disabled")) {
             continue;
@@ -167,10 +188,12 @@ pub(crate) fn mcp_servers(
                 Runs::NAMES.join(", ")
             ));
         }
-        match server(&v, &env) {
+        let theirs = used.iter().find(|u| u.tool.title() == from);
+        let filled = theirs.map(|u| with_env(&env, &u.user.env));
+        match server(&v, filled.as_ref().unwrap_or(&env)) {
             Ok(mut s) => {
                 let key = key_of(&name, &v);
-                s[OWN_PART] = json!({"runs": runs, "about": v.text("description"), "key": key, "tools": s.at("tools")});
+                s[OWN_PART] = json!({"runs": runs, "about": v.text("description"), "key": key, "tools": s.at("tools"), "from": from, "plugin": plugin});
                 out.insert(name, s);
             }
             Err(_) if c.servers_off.has(&name) => {}
@@ -178,6 +201,21 @@ pub(crate) fn mcp_servers(
         }
     }
     out
+}
+
+/// Whether the server that `of` names is, among `all`, which are as [`mcp_servers`] gives them, the
+/// one that this program has too, in its own setup or in a file of the project that it reads.
+pub(crate) fn is_of(all: &Map<String, Value>, of: &Source, tool: Tool) -> bool {
+    let Some(own) = all.get(&of.server).map(|s| s.at(OWN_PART)) else {
+        return false;
+    };
+    let plugin = { of.plugin.as_ref() }.is_none_or(|p| p == own.text("plugin"));
+    plugin
+        && match own.text("from") {
+            ".mcp.json" => tool != Tool::Agy,
+            ".github/mcp.json" => tool == Tool::Copilot,
+            from => from == tool.title(),
+        }
 }
 
 fn server(v: &Value, env: &Env) -> Result<Value, String> {
@@ -189,6 +227,7 @@ fn server(v: &Value, env: &Env) -> Result<Value, String> {
     let s = match (v.text("url"), v.text("command")) {
         ("", "") => return Err("has neither a command nor a url".to_owned()),
         ("", command) => {
+            let command = expand_env(command, env, &mut missing);
             let args: Vec<_> = v
                 .texts("args")
                 .iter()
@@ -232,6 +271,20 @@ fn expand_all(v: &Value, key: &str, env: &Env, missing: &mut Vec<String>) -> Map
 /// `s` with each `${NAME}` read from the environment, so that a token need not stand in a file.
 /// `${NAME:-text}` has a default.
 fn expand_env(s: &str, env: &Env, missing: &mut Vec<String>) -> String {
+    fill(s, |name, fallback, _| {
+        match env.get(name).map(String::as_str).or(fallback) {
+            Some(x) => x.to_owned(),
+            None => {
+                missing.push(name.to_owned());
+                String::new()
+            }
+        }
+    })
+}
+
+/// `s` with what `by` says for each `${NAME}` in it. That is told the name, the default, and all of
+/// it as it is written.
+pub(crate) fn fill(s: &str, mut by: impl FnMut(&str, Option<&str>, &str) -> String) -> String {
     let mut out = String::new();
     let mut rest = s;
     while let Some((before, (inner, after))) = rest
@@ -243,10 +296,7 @@ fn expand_env(s: &str, env: &Env, missing: &mut Vec<String>) -> String {
             .split_once(":-")
             .map_or((inner, None), |(n, f)| (n, Some(f)));
         let name = name.strip_prefix("env:").unwrap_or(name);
-        match env.get(name).map(String::as_str).or(fallback) {
-            Some(x) => out.push_str(x),
-            None => missing.push(name.to_owned()),
-        }
+        out.push_str(&by(name, fallback, &format!("${{{inner}}}")));
         rest = after;
     }
     out.push_str(rest);

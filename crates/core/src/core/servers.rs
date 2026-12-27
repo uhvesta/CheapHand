@@ -75,6 +75,15 @@ impl Core {
         Some(format!("not run: {why}"))
     }
 
+    /// The tool that a wish is about, as rules name it, where the user is to be asked before a hook of
+    /// the server's own session can let it run: a rule says so, or nobody can say that none does.
+    pub(super) fn is_asked_for(&self, w: &Wish) -> Option<String> {
+        w.args.as_ref()?;
+        let tool = format!("{}/{}", w.server, w.tool);
+        let asked = self.rules.is_asked_about(&tool, "") || self.rules.unsure(&tool, "").is_some();
+        asked.then_some(tool)
+    }
+
     /// Whether the model has no way to one that is on.
     pub fn lacks_a_server(&self) -> bool {
         // By the one tool it can call any.

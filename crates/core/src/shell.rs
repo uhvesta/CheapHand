@@ -17,7 +17,7 @@ mod search;
 mod specs;
 
 pub(crate) use danger::danger;
-pub(crate) use edits::{changes_inside, only_edits, resolve};
+pub(crate) use edits::{changes_inside, only_edits, resolve, sed_is_tame};
 pub(crate) use index::tracked;
 pub(crate) use keys::Look;
 pub(crate) use pages::{is_of_skill, is_page, without_pages};
@@ -404,6 +404,25 @@ pub(crate) fn runs_anything(name: &str) -> bool {
     [low, bare]
         .iter()
         .any(|n| (!n.is_empty() || low == ".") && RUNS_ANYTHING.contains(n))
+}
+
+/// Whether `command` runs the program `name`, or may do so where that can't be seen. One that only names
+/// a folder like it doesn't.
+pub(crate) fn may_run(command: &str, name: &str) -> bool {
+    let apart = |c: char| c.is_whitespace() || "\"'\\;|&()$`=,".contains(c);
+    let bare = command.replace(['"', '\'', '\\'], "");
+    let is = |w: &str| short(w) == name;
+    if !(command.split(apart).any(is) || bare.split(apart).any(is)) {
+        return false;
+    }
+    let s = parse(command);
+    let runs = |c: &Simple| {
+        let words = bared(c);
+        words
+            .first()
+            .is_some_and(|w| !w.plain() || is(&w.text) || runs_anything(&w.text))
+    };
+    s.opaque || s.commands.iter().any(runs)
 }
 
 /// Whether the command, one of `s`, is told to run or to write to something that a rule on its first

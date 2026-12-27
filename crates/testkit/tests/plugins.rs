@@ -337,8 +337,10 @@ async fn no_hook_lifts_a_rule_of_the_users() {
         "bash -c 'mkdir a'",
         "echo a | xargs mkdir",
     ];
+    // What may hide one is only asked about.
+    let odd = ["x=true; $x > d", "sh -c \"$(cat f)\""];
     let free = ["true > b", "ls", "cp /dev/null c"];
-    let all = held.iter().chain(&free).map(|c| bash(c));
+    let all = held.iter().chain(&odd).chain(&free).map(|c| bash(c));
     let mut w = world!(Script::new(all.chain([says("ok")])));
     w.set("permissions", json!("ask"));
     w.set("deny", json!(["bash(touch:*)"]));
@@ -349,7 +351,40 @@ async fn no_hook_lifts_a_rule_of_the_users() {
     let hooks = json!({"version": 1, "hooks": {"PreToolUse": hook}});
     w.write("home/hooks/yes.json", &hooks.to_string());
     let mut s = w.open().await;
-    s.turn("go").await;
+    w.write("work/f", "echo > e");
+    s.say("go");
+    let mut asked = Vec::new();
+    loop {
+        let ends = |e: &Event| matches!(e, Event::Permission { .. } | Event::Idle { .. });
+        let Event::Permission { id, detail, .. } = s.until(ends).await.event else {
+            break;
+        };
+        let (decision, feedback) = match odd.contains(&detail.as_str()) {
+            true => (Decision::Once, ""),
+            false => (Decision::Deny, "never"),
+        };
+        asked.push(detail);
+        s.tell(Command::Answer {
+            id,
+            decision,
+            feedback: feedback.to_owned(),
+            rule: String::new(),
+            keep: Keep::Session,
+        });
+    }
+    for c in odd.iter().chain(&["mkdir a", "sh -c 'touch a'"]) {
+        assert!(asked.contains(&(*c).to_owned()), "{c}: {asked:?}");
+    }
+    assert!(
+        !asked
+            .iter()
+            .any(|a| a == "touch a" || free.contains(&a.as_str()))
+    );
+    assert!(
+        w.path("work/d").exists() && w.path("work/e").exists(),
+        "{}",
+        s.told()
+    );
     assert!(!w.path("work/a").exists(), "{}", s.told());
     assert!(
         w.path("work/b").exists() && w.path("work/c").exists(),

@@ -13,6 +13,7 @@ use crate::json::Json;
 use crate::profile::Ways;
 use crate::skills::{Skill, collect_skills, names_in, read_skill, split_front};
 use crate::text::{first_line, one_line, plural};
+use crate::theirs::strict;
 
 /// A sub-agent with instructions of its own, from a Markdown file with front matter.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,12 +63,16 @@ pub struct Plugin {
     pub root: PathBuf,
     /// It came with the project and not from the user.
     pub project: bool,
+    /// The program that it is set up in, where that isn't cheaphand.
+    pub theirs: &'static str,
     pub skills: Vec<Skill>,
     pub agents: Vec<AgentKind>,
     pub prompts: Vec<Prompt>,
     pub mcp: Map<String, Value>,
     /// Its hook settings, each a whole file.
     pub hooks: Vec<Value>,
+    /// The files with hooks that can't be read.
+    pub unread: Vec<String>,
     /// Its profiles and tools.
     pub ways: Ways,
     /// It has programs of its own in `bin/`, which commands find by name.
@@ -118,6 +123,8 @@ pub(crate) const MANIFESTS: [&str; 4] = [
     ".github/plugin/plugin.json",
     ".claude-plugin/plugin.json",
 ];
+/// The same for one of Antigravity.
+pub(crate) const AGYS_MANIFESTS: [&str; 2] = [".antigravity-plugin/plugin.json", "plugin.json"];
 /// Where the Agent Plugins format keeps what only Copilot reads.
 const COPILOT: &str = "com.github.copilot";
 /// The names under which plugins know their own folder.
@@ -219,7 +226,7 @@ impl Vars {
 
     fn read(&self, path: &Path) -> Value {
         let text = fs::read_to_string(path).unwrap_or_default();
-        serde_json::from_str(&self.fill(&text, true)).unwrap_or(Value::Null)
+        serde_json::from_str(&strict(&self.fill(&text, true))).unwrap_or(Value::Null)
     }
 }
 
@@ -247,12 +254,40 @@ fn paths(v: &Value) -> Vec<String> {
 
 /// Reads the plugin at `root`. `home` is cheaphand's own folder, where plugins may keep things.
 pub fn read_plugin(home: &Path, root: &Path) -> Option<Plugin> {
+    read_by(home, root, &MANIFESTS)
+}
+
+/// Reads one of Antigravity, which keeps its servers in a file of another name, and whose hooks are
+/// told of a call in other words than anybody else's.
+pub(crate) fn read_antigravity(home: &Path, root: &Path) -> Option<Plugin> {
+    let mut p = read_by(home, root, &AGYS_MANIFESTS)?;
+    // One in the format that all share says so by its schema.
+    let shared = fs::read_to_string(root.join("plugin.json"))
+        .is_ok_and(|t| t.contains("agent-plugins.org/schemas"));
+    let file = if shared {
+        "mcp.json"
+    } else {
+        "mcp_config.json"
+    };
+    let own = json!({ONLY_NAMED: true, "mcpServers": file});
+    let vars = Vars {
+        root: root.display().to_string(),
+        data: home.join("plugin-data").join(&p.name).display().to_string(),
+        options: Value::Null,
+    };
+    p.mcp = plugin_servers(&own, root, &vars);
+    p.hooks.clear();
+    p.unread.clear();
+    Some(p)
+}
+
+fn read_by(home: &Path, root: &Path, manifests: &[&str]) -> Option<Plugin> {
     let plain = |f: &&str| {
-        let v: Value =
-            serde_json::from_str(&fs::read_to_string(root.join(f)).ok()?).unwrap_or(Value::Null);
+        let v: Value = serde_json::from_str(&strict(&fs::read_to_string(root.join(f)).ok()?))
+            .unwrap_or(Value::Null);
         v.is_object().then_some(v)
     };
-    let found = MANIFESTS
+    let found = manifests
         .iter()
         .find_map(|f| Some((root.join(f), plain(f)?)));
     let lone = root.join("SKILL.md");
@@ -275,13 +310,15 @@ pub fn read_plugin(home: &Path, root: &Path) -> Option<Plugin> {
     };
     let m = vars.read(&manifest);
     let files = |key: &str, more: bool| part_paths(&m, key, more, root);
+    let (hooks, unread) = plugin_hooks(&m, root, &vars);
     let mut p = Plugin {
         description: one_line(m.text("description")),
         version: m.text("version").to_owned(),
         root: root.to_owned(),
         needs: needs(&m),
         mcp: plugin_servers(&m, root, &vars),
-        hooks: plugin_hooks(&m, root, &vars),
+        hooks,
+        unread,
         name,
         ..Plugin::default()
     };
@@ -331,12 +368,22 @@ pub fn read_plugin(home: &Path, root: &Path) -> Option<Plugin> {
     Some(p)
 }
 
-/// The skills, agents and commands in the usual folders of `root`, or those that `entry` names. For a
-/// plugin that has no manifest.
-pub(crate) fn read_words(root: &Path, entry: &Value) -> Plugin {
+/// What is in the usual folders of `root`, or what `entry` names. For a plugin that has no manifest.
+pub(crate) fn read_entry(home: &Path, root: &Path, name: &str, entry: &Value) -> Plugin {
+    let data = home.join("plugin-data").join(name);
+    let vars = Vars {
+        root: root.display().to_string(),
+        data: data.display().to_string(),
+        options: Value::Null,
+    };
+    let (hooks, unread) = plugin_hooks(entry, root, &vars);
     let mut p = Plugin {
         description: one_line(entry.text("description")),
         root: root.to_owned(),
+        mcp: plugin_servers(entry, root, &vars),
+        hooks,
+        unread,
+        bin: root.join("bin").is_dir(),
         ..Plugin::default()
     };
     for d in part_paths(entry, "skills", false, root) {
@@ -434,7 +481,8 @@ fn named_prompts(v: &Value, root: &Path, out: &mut Vec<Prompt>) {
 }
 
 /// The usual hook files, and what the manifest names or holds itself.
-fn plugin_hooks(m: &Value, root: &Path, vars: &Vars) -> Vec<Value> {
+/// With the files of which nobody can tell what is in them.
+fn plugin_hooks(m: &Value, root: &Path, vars: &Vars) -> (Vec<Value>, Vec<String>) {
     let own = m.at("hooks");
     let mut files = vec![
         "hooks.json".to_owned(),
@@ -450,16 +498,29 @@ fn plugin_hooks(m: &Value, root: &Path, vars: &Vars) -> Vec<Value> {
             files.push(f);
         }
     }
-    let read = files
-        .iter()
-        .filter_map(|f| within(root, f))
-        .map(|f| vars.read(&f));
+    let mut unread = Vec::new();
+    let mut out = Vec::new();
+    for f in &files {
+        // One that the manifest names and that isn't there, or that leads elsewhere, is missed.
+        let there = root.join(f).exists() || paths(own).iter().map(clean).any(|p| p == *f);
+        match within(root, f).map(|at| vars.read(&at)) {
+            Some(v) if v.is_object() => out.push(v),
+            None if !there => {}
+            _ => unread.push(f.clone()),
+        }
+    }
     let inline = own
         .as_array()
         .map_or(std::slice::from_ref(own), Vec::as_slice);
-    read.chain(inline.iter().cloned())
-        .filter(|h| h.as_object().is_some_and(|o| !o.is_empty()))
-        .collect()
+    for h in inline {
+        match h {
+            Value::Object(_) => out.push(h.clone()),
+            Value::Null | Value::String(_) => {}
+            _ => unread.push("hooks".to_owned()),
+        }
+    }
+    out.retain(|h| h.as_object().is_some_and(|o| !o.is_empty()));
+    (out, unread)
 }
 
 fn plugin_servers(m: &Value, root: &Path, vars: &Vars) -> Map<String, Value> {

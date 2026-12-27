@@ -390,6 +390,11 @@ const MORE: &[(&str, &[Named])] = &[
     (
         "Skills, plugins and servers",
         &[
+            (
+                "use_config",
+                "Use the setup of other programs",
+                Some("Of Copilot CLI, Claude Code or Antigravity."),
+            ),
             ("skill_dirs", "More folders of skills", Some("")),
             ("skills_off", "Skills switched off", Some("")),
             ("plugins", "More plugins", Some("Or folders of them.")),
@@ -442,7 +447,7 @@ fn pairs(c: Choices) -> Vec<(String, String)> {
 
 fn how(s: &SettingView) -> How {
     match (s.key.as_str(), s.kind) {
-        ("machines" | "plugins_off" | "skills_off" | "mcp_off", _) => How::Open,
+        ("machines" | "plugins_off" | "skills_off" | "mcp_off" | "use_config", _) => How::Open,
         (key, _) if MODELS.contains(&key) => How::Open,
         ("trusted", _) | (_, SettingKind::Object) => How::File,
         (_, SettingKind::Flag) => How::Flag(s.value == "true"),

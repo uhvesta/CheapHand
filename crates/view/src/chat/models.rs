@@ -364,6 +364,7 @@ impl Chat {
     /// The session has another model. The bottom line shows it, so it only says it for a moment;
     /// but where that `waited`, the conversation says from where on it holds.
     pub(super) fn model_is(&mut self, id: String, effort: String, waited: bool) {
+        self.lent.retain(|l| l != "model");
         let name = with_effort(&self.short_name(&id), &effort);
         self.model = id;
         self.effort = effort;
@@ -568,6 +569,7 @@ impl Chat {
                     "machines" => "machine",
                     "skills_off" => "skills",
                     "mcp_off" => "mcp",
+                    "use_config" => "use-config",
                     _ => "plugins",
                 });
             }

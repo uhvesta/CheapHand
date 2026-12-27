@@ -234,6 +234,18 @@ pub(crate) enum Verb {
         #[command(subcommand)]
         change: Option<PluginChange>,
     },
+    /// Use what you have set up in Copilot CLI, Claude Code or Antigravity here too
+    #[command(alias = "use")]
+    UseConfig {
+        /// copilot, claude or agy. Without one it tells which of them are used
+        name: Option<String>,
+        /// off uses nothing of it any more
+        #[arg(value_parser = ["on", "off", "show"])]
+        how: Option<String>,
+        /// Say yes to all that is shown
+        #[arg(long, short)]
+        yes: bool,
+    },
     /// The settings, one of them, or a change to it
     Config {
         key: Option<String>,

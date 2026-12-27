@@ -21,6 +21,7 @@ use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
 use crate::json::Json;
+use crate::kit::HANDED;
 use crate::leftover::{kept_apart, name_of_copy};
 use crate::mcp::Runs;
 use crate::runtime::{SessionSetup, Wanted, plain};
@@ -137,6 +138,8 @@ impl Drop for Place {
             let kept = self.kept.take();
             closing.send_modify(|n| *n += 1);
             now.spawn(async move {
+                // Else it is written once more after it was deleted.
+                let _ = session.disconnect().await;
                 let _ = lease.client.delete_session(session.id()).await;
                 drop(session);
                 if let Some(d) = kept {
@@ -150,6 +153,19 @@ impl Drop for Place {
 }
 
 impl Place {
+    /// The setup of a server as the runtime gets it. A server has the runtime's environment as well, and
+    /// is told nothing of what hooks run, which may have keys in it.
+    fn bare(&self, setup: &Value) -> Value {
+        let mut setup = setup.clone();
+        if let Some(o) = setup.as_object_mut().filter(|o| o.contains_key("command")) {
+            let env = o.entry("env").or_insert_with(|| json!({}));
+            for name in self.env.keys().filter(|k| k.starts_with(HANDED)) {
+                env[name] = json!("");
+            }
+        }
+        setup
+    }
+
     fn is_over(&self) -> bool {
         self.open.as_ref().is_some_and(|(_, l)| l.is_over())
     }
@@ -182,7 +198,7 @@ impl Place {
             // The runtime brings this one itself.
             On::Never if s.setup.is_null() => (Ok(Value::Null), 0),
             On::Never => {
-                name["config"] = s.setup.clone();
+                name["config"] = self.bare(&s.setup);
                 (self.ask("mcp.startServer", name).await, 0)
             }
         };

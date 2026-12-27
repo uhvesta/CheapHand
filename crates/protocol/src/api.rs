@@ -271,6 +271,9 @@ pub struct PluginEntry {
     pub own: bool,
     /// Where it came from, if that is known. Only then can it be updated.
     pub source: String,
+    /// The program that it is set up in, where that isn't cheaphand.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub theirs: String,
     /// The names of its parts.
     pub skills: Vec<String>,
     pub agents: Vec<String>,
@@ -344,6 +347,78 @@ pub struct SkillEntry {
 #[serde(default)]
 pub struct SkillList {
     pub skills: Vec<SkillEntry>,
+}
+
+/// Another program whose setup can be used here, and what would come along.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UseEntry {
+    /// `copilot`, `claude` or `agy`.
+    pub name: String,
+    pub title: String,
+    /// Its folder, or empty where it isn't set up on this machine.
+    pub at: String,
+    pub on: bool,
+    pub parts: Vec<UsePart>,
+    /// How many of those wait for a yes.
+    pub waits: usize,
+    /// Stands for all that needs a yes, as it is now. It goes back with that yes.
+    pub seen: String,
+}
+
+/// Something of another program's setup.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UsePart {
+    pub kind: UseKind,
+    pub name: String,
+    /// What it runs, is or lacks. Keys in it are covered.
+    pub about: String,
+    /// The user hasn't said yes to it as it is.
+    pub new: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UseKind {
+    /// It starts a program, or something of the user's goes to an address.
+    Runs,
+    /// It lets something run without a question.
+    Allows,
+    /// It asks about something, or forbids it.
+    Holds,
+    /// Words and settings.
+    #[default]
+    Words,
+    /// It isn't used here.
+    Left,
+}
+
+impl UseKind {
+    pub const ALL: [Self; 5] = [
+        Self::Runs,
+        Self::Allows,
+        Self::Holds,
+        Self::Words,
+        Self::Left,
+    ];
+
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::Runs => "Starts programs",
+            Self::Allows => "Runs without asking",
+            Self::Holds => "Is asked about or never runs",
+            Self::Words => "Comes along as well",
+            Self::Left => "Isn't used here",
+        }
+    }
+}
+
+/// The answer to `use.list` and `use.set`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UseList {
+    pub programs: Vec<UseEntry>,
 }
 
 /// What a session in a folder would load.

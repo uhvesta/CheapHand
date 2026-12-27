@@ -2009,6 +2009,8 @@ fn what_is_forbidden_stays_so_where_a_hook_lets_it_run() {
             "external_tool.requested",
             json!({"toolCallId": "1", "toolName": tool, "arguments": args}),
         );
+        // As the engine does before anything else.
+        p.core.let_go(&mut p.fx);
         assert_eq!(
             p.fx.jobs.len() + p.fx.agents.len(),
             usize::from(runs),

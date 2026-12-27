@@ -1,7 +1,7 @@
 //! Questions about tool calls, and what the user, the rules and a second model say to them.
 
 use cheaphand_protocol::{AgentMode, Decision, Event, Keep, Permissions, Rule, Verdict};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::login::PLAINTEXT;
 use super::pills::pill_in;
@@ -78,6 +78,9 @@ fn detail_of(kind: &str, tool: &str, r: &Value) -> String {
     }
 }
 
+/// How the ids of questions begin that the runtime didn't ask.
+const HELD: &str = "held-";
+
 impl Core {
     pub(super) fn ask_permission(&mut self, data: &Value, fx: &mut Fx) {
         if data.flag("resolvedByHook") {
@@ -92,6 +95,16 @@ impl Core {
         self.weighed
             .push((r.text("toolCallId").to_owned(), command));
         let kind = r.text("kind");
+        let of_server = tool_name(kind, r);
+        let agreed = |a: &(String, String)| a.0 == r.text("toolCallId") && a.1 == of_server;
+        if kind == "mcp" && self.agreed.iter().any(agreed) {
+            // A rule may forbid it since.
+            let why = self.rules.forbids(&of_server, "");
+            let id = data.text("requestId").to_owned();
+            fx.permits
+                .push((id, why.is_none(), why.unwrap_or_default()));
+            return;
+        }
         // It was turned off while the model wrote the call.
         if kind == "mcp" && self.servers.off.has(r.text("serverName")) {
             let why = "The user turned this MCP server off.".to_owned();
@@ -120,8 +133,18 @@ impl Core {
             guest: false,
             tool,
         };
+        let wish = { self.wish(&p.tool, r.at("args")) }
+            .and_then(|w| Some((self.is_asked_for(&w)?, w)))
+            .filter(|_| kind == "custom-tool");
         // Handing a task to a sub-agent does nothing by itself: each of its commands is asked about.
         match self.tools.doer(&p.tool).filter(|_| kind == "custom-tool") {
+            // The server's own tool is asked about when that is called, and by then a hook may have let
+            // it run. What the user wants to be asked about can't wait for that.
+            _ if let Some((tool, w)) = &wish => {
+                p.detail = detail_of("", "", &json!({"args": w.args}));
+                self.agreed.push((p.call.clone(), tool.clone()));
+                p.tool.clone_from(tool);
+            }
             Some(Doer::Agent) if self.opts.sessions && !r.at("args").text("session").is_empty() => {
                 match self.about_session(&p.call, r.at("args")) {
                     Ok(detail) => {
@@ -204,26 +227,75 @@ impl Core {
         r
     }
 
-    /// Why a call isn't run after all. Where a hook has let it, nobody has judged it, and that says
-    /// nothing of what the user forbade or wants to be asked about, however it is written.
-    pub(super) fn holds_back(&self, call: &str, tool: &str, command: &str) -> Option<String> {
-        if self.weighed.iter().any(|(c, w)| c == call && w == command) {
-            // The rules may have changed since.
-            return self.rules.forbids(tool, command);
+    /// Whether the call was judged before it came to be run. Where a hook has let it run without a
+    /// question it wasn't, and that says nothing of what the user forbade or wants to be asked about.
+    pub(super) fn is_judged(&self, call: &str, args: &Value) -> bool {
+        let command = args.text("command");
+        self.weighed.iter().any(|(c, w)| c == call && w == command)
+    }
+
+    /// Whether a call that a hook has let run is judged all the same, however it is written: a rule
+    /// may be about it, or something in another program that nobody can say here.
+    pub(super) fn needs_a_word(&self, tool: &str, args: &Value) -> bool {
+        if let Some(w) = self.wish(tool, args) {
+            return self.is_asked_for(&w).is_some();
         }
+        let command = args.text("command");
+        // What it does would go for the user's word.
+        if tool == "bash" && crate::shell::may_run(command, "cheaphand") {
+            return true;
+        }
+        let doer = self.tools.doer(tool);
+        let to_other = matches!(doer, Some(Doer::Agent)) && !args.text("session").is_empty();
         let call = Call {
-            tool,
+            tool: if to_other { "session" } else { tool },
             detail: command,
             file: None,
             must_ask: false,
         };
         let all = Permissions::All;
-        match self.rules.judge(call, AgentMode::Chat, all, &self.ground) {
-            Judgement::Run | Judgement::Judge { .. } => None,
-            Judgement::Refuse { why } => Some(why),
-            Judgement::Ask { why, .. } => Some(format!(
-                "{why} A hook let it run without a question, which holds for no such call. The user can run it."
-            )),
+        let runs = self.rules.judge(call, AgentMode::Chat, all, &self.ground) == Judgement::Run;
+        // Handing a task to a sub-agent does nothing by itself.
+        let does = !matches!(doer, Some(Doer::Agent | Doer::Ask | Doer::Progress));
+        !runs || does && self.rules.unsure(tool, command).is_some()
+    }
+
+    /// Judges a call that a hook has let run, as if the runtime had asked about it. It waits for the
+    /// answer.
+    pub(super) fn hold_call(&mut self, data: &Value, fx: &mut Fx) {
+        let call = data.text("toolCallId");
+        let r = json!({
+            "kind": "custom-tool",
+            "toolName": data.at("toolName"),
+            "toolCallId": call,
+            "args": data.at("arguments"),
+        });
+        let id = format!("{HELD}{call}");
+        self.let_by_hook.push(data.clone());
+        self.ask_permission(&json!({"requestId": id, "permissionRequest": r}), fx);
+    }
+
+    /// Runs those that waited and may run by now, and tells the model of the rest.
+    pub fn let_go(&mut self, fx: &mut Fx) {
+        while let Some(at) = { fx.permits.iter() }.position(|p| p.0.starts_with(HELD)) {
+            let (id, allow, why) = fx.permits.remove(at);
+            let is = |d: &Value| id.strip_prefix(HELD) == Some(d.text("toolCallId"));
+            let Some(at) = self.let_by_hook.iter().position(is) else {
+                continue;
+            };
+            let data = self.let_by_hook.remove(at);
+            if allow {
+                self.run_tool(&data, fx);
+                continue;
+            }
+            let call = data.text("toolCallId").to_owned();
+            if why.is_empty() {
+                // As the runtime does it: whoever says only no wants it to stop.
+                self.refused(call, "not run: the user said no.".to_owned(), fx);
+                self.stop_turn(fx);
+            } else {
+                self.refused(call, format!("not run: {why}"), fx);
+            }
         }
     }
 
@@ -407,6 +479,7 @@ impl Core {
     /// Nothing waits any more once the turn is over.
     pub(super) fn settle_all(&mut self, fx: &mut Fx) {
         self.looked.clear();
+        self.let_by_hook.clear();
         for p in std::mem::take(&mut self.pending)
             .into_iter()
             .filter(|p| !p.judged)
@@ -481,6 +554,11 @@ impl Core {
             match self.rules.remove(verdict, rule) {
                 Some(r) if r.keep == Keep::Session => {}
                 Some(r) => fx.keep.push((r, true)),
+                None if let Some(from) = self.rules.from(verdict, rule) => {
+                    return fx.note(format!(
+                        "{rule} is a rule of {from}. Take it away there, or use nothing of {from} here: /use-config."
+                    ));
+                }
                 None if self.rules.is_above(verdict, rule) => {
                     let whose = match self.most {
                         Some(_) => "this chat is beside",
@@ -500,6 +578,7 @@ impl Core {
                     verdict,
                     rule: rule.trim().to_owned(),
                     keep,
+                    from: String::new(),
                 },
                 false,
             ));

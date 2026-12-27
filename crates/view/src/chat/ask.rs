@@ -184,6 +184,17 @@ pub enum Ask {
         name: String,
         to: Option<bool>,
     },
+    /// The programs whose setup can be used, to show them all or one, or to turn that on or off.
+    Uses {
+        name: String,
+        to: Option<bool>,
+    },
+    /// Uses one from now on, as far as `seen` stands for, or no longer.
+    Use {
+        name: String,
+        on: bool,
+        seen: String,
+    },
     /// Adds a plugin, or shows what a marketplace offers.
     AddPlugin {
         /// Where a folder that is named may be.
@@ -242,7 +253,9 @@ impl Ask {
     /// Whether the user changes something with it that the next server doesn't know of.
     pub(super) fn changes(&self) -> bool {
         match self {
-            Self::Set { .. } | Self::Archive { .. } | Self::Delete { .. } => true,
+            Self::Set { .. } | Self::Use { .. } | Self::Archive { .. } | Self::Delete { .. } => {
+                true
+            }
             Self::Command { command, .. } => matches!(
                 command,
                 Command::Prompt { .. }
@@ -348,6 +361,10 @@ impl Ask {
                 if *skills { "skill.list" } else { "plugin.list" },
                 json!({"cwd": cwd}),
             ),
+            Self::Uses { .. } => ("use.list", json!({})),
+            Self::Use { name, on, seen } => {
+                ("use.set", json!({"name": name, "on": on, "seen": seen}))
+            }
             Self::AddPlugin { cwd, source } => {
                 ("plugin.add", json!({"cwd": cwd, "source": source}))
             }
@@ -685,6 +702,8 @@ impl Chat {
                     self.take_plugins(read::<PluginList>(v)?.plugins, &name, to);
                 }
             }
+            Ask::Uses { name, to } => self.uses_are(read(v)?, &name, to),
+            Ask::Use { name, on, .. } => self.use_is_set(read(v)?, &name, on),
             Ask::AddPlugin { source, .. } => self.plugin_added(read(v)?, &source),
             Ask::Runtime { resume } => {
                 self.open(&resume);
@@ -718,9 +737,15 @@ impl Chat {
             // There is nothing to resume yet, but what was picked shouldn't be forgotten.
             let mut o = self.first.clone().unwrap_or_else(|| self.opening.clone());
             if self.ready {
-                o.model.clone_from(&self.model);
-                o.effort.clone_from(&self.effort);
-                o.mode = Some(self.mode);
+                // What another program's settings say is taken from there again, if it still is.
+                let lent = |name: &str| self.lent.iter().any(|l| l == name);
+                if !lent("model") {
+                    o.model.clone_from(&self.model);
+                    o.effort.clone_from(&self.effort);
+                }
+                if !lent("mode") {
+                    o.mode = Some(self.mode);
+                }
                 o.permissions = Some(self.permissions);
             }
             self.first = Some(o);

@@ -670,6 +670,7 @@ impl Chat {
                 self.open("");
             }
             "plugins" => self.manage(false, rest),
+            "use-config" => self.use_config(rest),
             "mcp" => self.name_server(rest),
             "trust" if self.busy => self.note("The model is working; stop it first."),
             "trust" if self.folder.trusted => self.note("This folder is trusted already."),

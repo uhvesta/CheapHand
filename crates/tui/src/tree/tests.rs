@@ -33,6 +33,7 @@ fn ready() -> Event {
         resumed: false,
         mode: AgentMode::Chat,
         permissions: Permissions::Ask,
+        lent: Vec::new(),
     }
 }
 

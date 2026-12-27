@@ -3,9 +3,8 @@
 use cheaphand_protocol::{
     AgentMode, Command, Keep, McpServer, Permissions, Rule, Schedule, TaskInfo, Verdict,
 };
-use cheaphand_text::{first_line, plural, span, tilde};
+use cheaphand_text::{first_line, plain_rule, plural, span, tilde};
 
-use super::questions::plain_rule;
 use super::{Chat, Shows};
 use crate::menu::{Item, Menu, Pick};
 
@@ -120,6 +119,15 @@ fn now(is: bool, about: &str) -> String {
 pub(super) const OWN_FOLDER: &str = "in this session's folder";
 
 impl Chat {
+    /// Where a rule holds, or which other program it is set up in.
+    fn rule_from(&self, r: &Rule) -> String {
+        if r.from.is_empty() {
+            self.kept_in(r.keep)
+        } else {
+            format!("from {}", r.from)
+        }
+    }
+
     fn kept_in(&self, k: Keep) -> String {
         match k {
             Keep::Session => "in this session".to_owned(),
@@ -177,7 +185,7 @@ impl Chat {
     pub(super) fn offer_rules(&mut self) {
         let rules = self.rules.iter().map(|r| {
             let label = format!("{} {}", said(r.verdict), plain_rule(&r.rule));
-            Item::new(label, self.kept_in(r.keep), Pick::Rule(r.clone()))
+            Item::new(label, self.rule_from(r), Pick::Rule(r.clone()))
         });
         let items: Vec<_> = rules.collect();
         if items.is_empty() {
@@ -193,12 +201,12 @@ impl Chat {
             "{} {}, {}",
             said(r.verdict),
             plain_rule(&r.rule),
-            self.kept_in(r.keep)
+            self.rule_from(&r)
         );
-        let items = vec![
-            Item::new("Take it away", "", Pick::Forget(r)),
-            Item::new("Leave it", "", Pick::Nothing),
-        ];
+        let mut items = vec![Item::new("Leave it", "", Pick::Nothing)];
+        if r.from.is_empty() {
+            items.insert(0, Item::new("Take it away", "", Pick::Forget(r)));
+        }
         self.menu = Some(Menu::new(title, items));
     }
 

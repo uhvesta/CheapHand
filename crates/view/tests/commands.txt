@@ -1,7 +1,7 @@
 /help
-    new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: [Keys and commands: 67 lines, /help]
-    side, intent: [Keys and commands: 47 lines, /help]
-    helper: [Keys and commands: 46 lines, /help]
+    new, after two turns, while it works, while it asks, while it is summarized, forked, rewound: [Keys and commands: 68 lines, /help]
+    side, intent: [Keys and commands: 48 lines, /help]
+    helper: [Keys and commands: 47 lines, /help]
 /model
     always: [Model: 1 lines, Name one]
 /model other high
@@ -59,7 +59,7 @@
 /ask bash(
     always: ! "bash(" is no rule; write bash(git status:*), bash, server/tool or server/*.
 /settings
-    always: [Settings: 58 lines, Model]
+    always: [Settings: 59 lines, Model]
 /settings compact_at 60%
     always: (compact_at is 60% from now on.)
 /settings compact_at much
@@ -69,7 +69,7 @@
 /settings theme
     always: [Colors: 3 lines, As the system]
 /settings sandbox
-    always: [Settings: 58 lines, Keep commands in a sandbox]
+    always: [Settings: 59 lines, Keep commands in a sandbox]
 /rewind
     new: · There is nothing to go back to yet.
     after two turns, forked, side, intent, helper: [Go back to before which message?: 2 lines, and now?]
@@ -164,7 +164,7 @@
 /copy command
     new: (There is nothing to copy yet.)
     after two turns, while it is summarized, forked, rewound, side, intent, helper: copied "seq 3 > n.txt; cat n.txt" | (Copied the last command.)
-    while it works: copied "sleep 60" | (Copied the last command.)
+    while it works: copied "sleep 600" | (Copied the last command.)
     while it asks: copied "touch asked" | (Copied the last command.)
 /copy 2
     new, after two turns, while it asks, forked, rewound: copied "(the script is over)" | (Copied an earlier answer.)
@@ -188,7 +188,7 @@
     always: · Wrote the conversation to ~/work/A-name.md.
 /tasks
     new, after two turns, while it asks, while it is summarized, forked, rewound, side, intent, helper: · Nothing is at work in this session. Its sub-agents, tool calls and commands in the background show here while they are. /intents shows what the others do.
-    while it works: [At work: 1 lines, sleep 60]
+    while it works: [At work: 1 lines, sleep 600]
 /every 10m look
     always: · Every 10m it is sent, while this session is open: look
 /every look
@@ -246,6 +246,16 @@
     always: ! There is no folder /nowhere.
 /plugins frobnicate it
     always: ! /plugins takes add SOURCE, update, remove NAME, on NAME, off NAME or reload, and nothing for the list.
+/use-config
+    always: [Use the setup of another program: 3 lines, Copilot CLI]
+/use-config claude
+    always: · Claude Code isn't set up on this machine, so there is nothing of it to use.
+/use-config claude off
+    always: · Nothing of Claude Code is used here.
+/use-config nobody
+    always: ! cheaphand can't use the setup of nobody. /use-config takes copilot, claude or agy.
+/use-config claude frobnicate
+    always: ! /use-config takes copilot, claude or agy, with off behind it to use nothing of that any more.
 /mcp
     always: · No MCP servers are set up here. Add one under "mcp_servers" in ~/home/config.json, or in a terminal with cheaphand mcp add NAME COMMAND.
 /mcp off

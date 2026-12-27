@@ -537,8 +537,10 @@ impl Chat {
                 cwd,
                 mode,
                 permissions,
+                lent,
                 ..
             } => {
+                self.lent = lent;
                 self.model = model;
                 self.effort = effort;
                 self.mode = mode;
@@ -1168,6 +1170,9 @@ impl Chat {
     }
 
     fn mode_is(&mut self, mode: AgentMode, permissions: Permissions) {
+        if mode != self.mode {
+            self.lent.retain(|l| l != "mode");
+        }
         if mode != self.mode {
             self.mode = mode;
             self.flash(match mode {

@@ -124,6 +124,7 @@ impl Core {
             resumed: self.resuming,
             mode: self.mode,
             permissions: self.permissions,
+            lent: self.lent.told(&self.model, self.mode),
         });
         let cwd = &self.ground.cwd;
         let made = crate::spaces::space_of(&self.opts.home, cwd).is_some();

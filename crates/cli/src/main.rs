@@ -257,6 +257,9 @@ async fn run(cli: Cli) -> Result<ExitCode, Stop> {
         }
         Some(Verb::Skills { change }) => plugin::change(&h, change, true)?,
         Some(Verb::Plugin { change }) => plugin::change(&h, change, false)?,
+        Some(Verb::UseConfig { name, how, yes }) => {
+            plugin::use_config(&h, name.as_deref(), how.as_deref().unwrap_or_default(), yes)?;
+        }
         Some(Verb::Config { key, value }) => show::config(&h, key.as_deref(), &value.join(" "))?,
         Some(Verb::Intents { json, .. }) => intents::print(&h, json).await?,
         Some(Verb::Models) => return show::models(&h).await,

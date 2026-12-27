@@ -23,6 +23,7 @@ pub(crate) mod trail;
 mod travel;
 mod tree;
 mod unread;
+mod uses;
 pub(crate) mod work;
 
 pub use app::app_link;
@@ -33,7 +34,7 @@ use std::ops::Range;
 use cheaphand_protocol::{
     AgentMode, Attachment, Command, FolderInfo, GoalState, Happened, Haul, KindsView, McpServer,
     ModelInfo, OpenSession, Permissions, PluginEntry, PullOf, Queued, Rule, Schedule, SessionEntry,
-    SettingsView, SkillEntry, Tally, TaskInfo, Thread, Way,
+    SettingsView, SkillEntry, Tally, TaskInfo, Thread, UseEntry, Way,
 };
 use cheaphand_text::{Pastes, count, first_line, plural, tilde};
 
@@ -263,6 +264,8 @@ pub struct Chat {
     pub home: String,
     pub title: String,
     pub model: String,
+    /// What of these another program's settings say, by name.
+    lent: Vec<String>,
     pub effort: String,
     pub mode: AgentMode,
     pub permissions: Permissions,
@@ -354,6 +357,8 @@ pub struct Chat {
     /// The plugins and skills, as they were last listed.
     pub plugins: Vec<PluginEntry>,
     pub skills: Vec<SkillEntry>,
+    /// The programs whose setup can be used here, as they were asked for last.
+    uses: Vec<UseEntry>,
     /// They were changed since this session loaded them.
     stale: bool,
     /// The session that had ended when the one that is opened now was asked for.
@@ -485,6 +490,7 @@ impl Chat {
             home: home.to_owned(),
             title: String::new(),
             model: String::new(),
+            lent: Vec::new(),
             effort: String::new(),
             mode: AgentMode::default(),
             permissions: Permissions::default(),
@@ -547,6 +553,7 @@ impl Chat {
             kind_tool: None,
             plugins: Vec::new(),
             skills: Vec::new(),
+            uses: Vec::new(),
             stale: false,
             ran_out: String::new(),
             history: History::default(),

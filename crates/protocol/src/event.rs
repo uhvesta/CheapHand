@@ -97,6 +97,9 @@ pub struct Rule {
     pub verdict: Verdict,
     pub rule: String,
     pub keep: Keep,
+    /// The program that it is set up in, where that isn't cheaphand.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub from: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -236,6 +239,9 @@ pub enum Event {
         mode: AgentMode,
         #[serde(default)]
         permissions: Permissions,
+        /// Which of these are so because another program's settings say it, by their names.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        lent: Vec<String>,
     },
     User {
         text: String,

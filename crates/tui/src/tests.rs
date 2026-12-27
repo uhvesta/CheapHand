@@ -81,6 +81,7 @@ impl T {
             resumed: false,
             mode: AgentMode::Chat,
             permissions: Permissions::Ask,
+            lent: Vec::new(),
         });
         t.serve();
         t.on(Event::Usage {

@@ -141,6 +141,28 @@ pub fn one_line(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// What a rule lets through, as people write it.
+pub fn plain_rule(rule: &str) -> String {
+    if let Some((tool, of)) = rule.split_once('(').filter(|r| r.1.ends_with(')')) {
+        let of = &of[..of.len() - 1];
+        let of = match of.strip_suffix(":*") {
+            Some(begins) => format!("{begins} \u{2026}"),
+            None => first_line(of, 200),
+        };
+        return if tool == "bash" {
+            of
+        } else {
+            format!("{tool} {of}")
+        };
+    }
+    match rule.split_once('/') {
+        Some(("*", "*")) => "every tool of every server".to_owned(),
+        Some((server, "*")) => format!("the tools of {server}"),
+        Some((server, tool)) => format!("{tool} of {server}"),
+        None => rule.to_owned(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

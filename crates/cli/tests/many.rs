@@ -486,15 +486,15 @@ async fn servers_cost_nothing_until_they_are_used() {
     }
     // The next one deletes the sessions that they ran in.
     let kept = || {
-        let all = std::fs::read_dir(w.path("copilot/session-state"));
+        let all = std::fs::read_dir(w.path("home/cache/servers/session-state"));
         // The runtime keeps its locks there too.
         let hidden = |f: &std::fs::DirEntry| f.file_name().as_encoded_bytes()[0] == b'.';
         all.unwrap().flatten().filter(|f| !hidden(f)).count()
     };
-    assert!(kept() > n, "{}", kept());
+    assert!(kept() > 0);
     let m = Many::start(&w, "1").await;
-    while kept() > n {
-        assert!(from.elapsed() < ms(20_000), "{} are left", kept() - n);
+    while kept() > 0 {
+        assert!(from.elapsed() < ms(20_000), "{} are left", kept());
         tokio::time::sleep(ms(50)).await;
     }
     println!("{n} sessions with two MCP servers\n{}", r.text);

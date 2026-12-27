@@ -14,7 +14,7 @@ use base64::prelude::{BASE64_STANDARD, Engine as _};
 use cheaphand_protocol::Reaction;
 use copilot_sdk::handler::{ElicitationHandler, PermissionHandler, PermissionResult};
 use copilot_sdk::session::Session;
-use copilot_sdk::subscription::EventSubscription;
+use copilot_sdk::subscription::{EventSubscription, RecvErrorKind};
 use copilot_sdk::tool::ToolHandler;
 use copilot_sdk::types::{
     CreateSessionInstructionOptions, CreateSessionOptions, ElicitationRequest, ElicitationResult,
@@ -38,6 +38,7 @@ use crate::core::{PROVIDER_NAME, tier_of};
 use crate::json::Json;
 use crate::picture::read_picture;
 use crate::runtimes::of_terminal;
+use crate::served::RUNTIMES_OWN;
 use crate::serving::Given;
 use crate::text::is_image;
 use crate::toolset::Toolset;
@@ -679,6 +680,8 @@ impl SessionSetup {
             }};
         }
         let id = SessionId::from(self.id);
+        let serves = self.serves;
+        let its = json!({"sessionId": id.as_str()});
         let prepared = if resume {
             let o = fill!(ResumeSessionOptions::new(id)).with_continue_pending_work(false);
             client.prepare_resume_session(o)
@@ -690,8 +693,33 @@ impl SessionSetup {
         };
         let prepared = prepared.map_err(CantOpen::of)?;
         let events = prepared.subscribe();
+        let news = (!serves).then(|| prepared.subscribe());
         let session = prepared.start().await.map_err(CantOpen::of)?;
+        if let Some(news) = news {
+            tokio::spawn(end_strangers(client.clone(), its, news));
+        }
         Ok((session, events))
+    }
+}
+
+/// The runtime looks at the setup of Copilot CLI while a session is open, and starts what is added there
+/// meanwhile. None of that is the user's word here, so it ends at once. `its` names the session.
+async fn end_strangers(client: Client, its: Value, mut news: EventSubscription) {
+    loop {
+        let e = match news.recv().await {
+            Ok(e) => e,
+            Err(e) if matches!(e.kind(), RecvErrorKind::Lagged(_)) => continue,
+            Err(_) => return,
+        };
+        let name = e.data.text("serverName");
+        if e.event_type == "session.mcp_server_status_changed"
+            && ["pending", "connected"].contains(&e.data.text("status"))
+            && name != RUNTIMES_OWN
+        {
+            let mut off = its.clone();
+            off["serverName"] = json!(name);
+            let _ = client.call("session.mcp.disable", Some(off)).await;
+        }
     }
 }
 

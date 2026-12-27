@@ -45,6 +45,7 @@ impl T {
             resumed: false,
             mode: AgentMode::Chat,
             permissions: Permissions::Ask,
+            lent: Vec::new(),
         });
         t.asks();
         t
@@ -184,6 +185,7 @@ fn what_is_typed_before_the_session_is_open_is_sent_once_it_is() {
         resumed: false,
         mode: AgentMode::Chat,
         permissions: Permissions::Ask,
+        lent: Vec::new(),
     });
     assert!(!t.0.ready);
     assert_eq!(
@@ -1349,6 +1351,7 @@ fn a_server_that_is_killed_takes_nothing_along() {
         resumed: true,
         mode: AgentMode::Chat,
         permissions: Permissions::Ask,
+        lent: Vec::new(),
     };
     let mut t = T::new();
     t.on(user("first"));
@@ -1457,6 +1460,7 @@ fn what_is_on_its_way_to_a_server_that_dies_is_given_back() {
         resumed,
         mode: AgentMode::Chat,
         permissions: Permissions::Ask,
+        lent: Vec::new(),
     };
     let send = |t: &mut T, text: &str| {
         t.0.typed(text, text.len());
@@ -1569,6 +1573,7 @@ fn what_the_server_kept_of_a_turn_is_not_given_back() {
         resumed: true,
         mode: AgentMode::Chat,
         permissions: Permissions::Ask,
+        lent: Vec::new(),
     });
     assert_eq!(t.0.draft(), "first");
 
@@ -1586,6 +1591,7 @@ fn what_the_server_kept_of_a_turn_is_not_given_back() {
         resumed: false,
         mode: AgentMode::Chat,
         permissions: Permissions::Ask,
+        lent: Vec::new(),
     });
     assert_eq!(t.0.draft(), "");
 }
@@ -1901,6 +1907,7 @@ fn names_from_elsewhere_do_what_they_do_there() {
         resumed: false,
         mode: AgentMode::Chat,
         permissions: Permissions::Ask,
+        lent: Vec::new(),
     });
     let a = t.asks();
     assert_eq!(a.last().unwrap().1["text"], "fix the build");
@@ -2312,6 +2319,7 @@ fn a_word_after_allow_is_a_mode_and_the_rest_a_command() {
             verdict: Verdict::Allow,
             rule: "bash(git push:*)".into(),
             keep: Keep::Session,
+            from: String::new(),
         }],
     });
     assert_eq!(t.labels().len(), 6);

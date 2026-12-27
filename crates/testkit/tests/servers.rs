@@ -992,6 +992,37 @@ async fn a_tool_that_a_server_got_since_it_started_can_be_called() {
     assert!(said.contains("sum=5"), "{said}");
 }
 
+/// The runtime looks at the setup of Copilot CLI all the time, and starts what is new there. That ends
+/// at once, and never starts in the session that is there for a server. Nothing of that one stays.
+#[tokio::test]
+async fn one_that_copilot_cli_gets_meanwhile_doesnt_stay() {
+    let mut w = world!(Script::new([adds("sums"), says("ok")]));
+    w.set("permissions", json!("all"));
+    let own = sums(&w, "own", "4");
+    w.set("mcp_servers", json!({"sums": own}));
+    let mut s = w.open().await;
+    let theirs = json!({"mcpServers": {"new": sums(&w, "theirs", "4")}});
+    w.write("copilot/mcp-config.json", &theirs.to_string());
+    s.turn("add").await;
+    assert!(w.model.last("tool", None).contains("sum=5"), "{}", s.told());
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    let ran = std::fs::read_to_string(w.path("theirs")).unwrap_or_default();
+    let ran: Vec<_> = ran.lines().collect();
+    assert!(ran.len() < 2, "{ran:?}");
+    for pid in ran {
+        let is_there = std::process::Command::new("kill")
+            .args(["-0", pid])
+            .status();
+        assert!(!is_there.unwrap().success(), "{pid}");
+    }
+    s.close().await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let kept = std::fs::read_dir(w.path("home/cache/servers/session-state"));
+    let names = kept.unwrap().flatten().map(|e| e.file_name());
+    let names: Vec<_> = names.filter(|n| n != ".session-operation-locks").collect();
+    assert!(names.is_empty(), "{names:?}");
+}
+
 /// The runtime starts those of Copilot CLI with each session of its own accord, and then takes none
 /// of the user's by the same name. It also reads files that aren't strictly JSON.
 #[tokio::test]

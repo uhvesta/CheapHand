@@ -195,7 +195,7 @@ pub(crate) fn config(h: &Here, key: Option<&str>, value: &str) -> Result<(), Sto
         return Ok(());
     };
     if !value.is_empty() {
-        if matches!(key, "mcp" | "mcp_off") {
+        if matches!(key, "mcp" | "mcp_off" | "use_config") {
             by_the_user(h)?;
         }
         return set_setting(&h.config, key, value).map_err(|e| Stop::usage(e.to_string()));

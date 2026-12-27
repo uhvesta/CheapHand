@@ -65,6 +65,7 @@ fn part() -> T {
         resumed: true,
         mode: AgentMode::Chat,
         permissions: Permissions::Ask,
+        lent: Vec::new(),
     });
     t.0.effects();
     t

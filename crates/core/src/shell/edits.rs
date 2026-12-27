@@ -375,11 +375,7 @@ fn inside(w: &Word, cwd: &Path, roots: Roots<'_>) -> Option<PathBuf> {
             })
     };
     // What a hook runs it runs without a question, and what holds it could be put in its place.
-    let runs = || {
-        let fits =
-            |p: &Path| p.starts_with(&at) || (w.glob && p.parent() == at.parent() && p.is_file());
-        at != root && is_run(roots.own, &root, fits)
-    };
+    let runs = || at != root && is_run(roots.own, &root, &at, w.glob);
     (!own && !personal && !open && !runs()).then_some(at)
 }
 
@@ -410,6 +406,45 @@ pub(crate) fn resolve(p: &Path) -> Option<PathBuf> {
         missing.push(there.file_name()?.to_owned());
         there = there.parent()?;
     }
+}
+
+/// Whether `sed` with these words behind it only changes text: a script of its own can run programs
+/// and write files.
+pub(crate) fn sed_is_tame(args: &[Word]) -> bool {
+    let mut args = args.iter().map(|a| a.text.as_str());
+    let (mut scripts, mut first) = (Vec::new(), None);
+    while let Some(a) = args.next() {
+        if let Some(s) = a.strip_prefix("--expression=") {
+            scripts.push(s);
+        } else if ["-e", "--expression"].contains(&a) {
+            let Some(s) = args.next() else { return false };
+            scripts.push(s);
+        } else if [
+            "-n",
+            "-E",
+            "-r",
+            "-s",
+            "-u",
+            "-z",
+            "-i",
+            "--in-place",
+            "-l",
+            "--posix",
+            "--debug",
+        ]
+        .contains(&a)
+        {
+        } else if a.starts_with('-') && a.len() > 1 {
+            return false;
+        } else {
+            // macOS wants an empty text behind `-i`.
+            first = first.or(Some(a).filter(|a| !a.is_empty()));
+        }
+    }
+    if scripts.is_empty() {
+        scripts.extend(first);
+    }
+    scripts.iter().all(|s| sed_script(s))
 }
 
 /// `sed -i` with scripts that only change the text.

@@ -1,7 +1,7 @@
 //! What waits for the user's word.
 
 use cheaphand_protocol::{Command, Decision, FieldKind, Keep, Permissions};
-use cheaphand_text::{first_line, without_pastes};
+use cheaphand_text::{plain_rule, without_pastes};
 
 use super::events::is_chat;
 use super::form::Form;
@@ -131,27 +131,6 @@ impl Choice {
             Answer::Deny => "say what to do instead",
             _ => "and say what else to do",
         }
-    }
-}
-
-/// What a rule lets through, as people write it.
-pub(super) fn plain_rule(rule: &str) -> String {
-    if let Some((tool, of)) = rule.split_once('(').filter(|r| r.1.ends_with(')')) {
-        let of = &of[..of.len() - 1];
-        let of = match of.strip_suffix(":*") {
-            Some(begins) => format!("{begins} \u{2026}"),
-            None => first_line(of, 200),
-        };
-        return if tool == "bash" {
-            of
-        } else {
-            format!("{tool} {of}")
-        };
-    }
-    match rule.split_once('/') {
-        Some((server, "*")) => format!("the tools of {server}"),
-        Some((server, tool)) => format!("{tool} of {server}"),
-        None => rule.to_owned(),
     }
 }
 

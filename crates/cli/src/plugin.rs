@@ -1,14 +1,17 @@
 //! Adds and removes plugins and MCP servers.
 
 use std::fs;
+use std::io::{IsTerminal, stdin};
 
 use cheaphand_core::{
-    Kit, SENDS, Skill, SkillFrom, add_plugin, remove_plugin, switch_plugin, switch_server,
-    switch_skill, updatable_plugins, update_plugin,
+    Kit, SENDS, Skill, SkillFrom, Tool, add_plugin, drop_use, look_at_uses, remove_plugin,
+    switch_plugin, switch_server, switch_skill, take_use, updatable_plugins, update_plugin,
 };
+use cheaphand_protocol::UseKind;
 use serde_json::{Map, Value, json};
 
 use crate::args::PluginChange;
+use crate::setup::ask;
 use crate::{Here, Stop, say, show};
 
 /// What is asked for of the plugins, or with `skill` of the skills. Those are added as plugins
@@ -230,7 +233,7 @@ pub(crate) fn add_server(
 pub(crate) fn by_the_user(h: &Here) -> Result<(), Stop> {
     if h.env.contains_key(SENDS) {
         return Err(Stop::usage(
-            "Which MCP servers are off is up to the user, who turns them on with /mcp",
+            "Which MCP servers and which other programs' setup are used is up to the user, who turns them on with /mcp and /use-config",
         ));
     }
     Ok(())
@@ -284,5 +287,89 @@ pub(crate) fn remove_server(h: &Here, name: &str) -> Result<(), Stop> {
     };
     h.config.save_key("mcp_servers", rest)?;
     say(format!("Removed {name}."));
+    Ok(())
+}
+
+/// `cheaphand use-config`: the programs whose setup can be used here, or all that comes along with
+/// one, and then the question whether to use it.
+pub(crate) fn use_config(h: &Here, name: Option<&str>, how: &str, yes: bool) -> Result<(), Stop> {
+    let c = &h.config;
+    let all = look_at_uses(c);
+    let Some(name) = name else {
+        for e in &all {
+            let state = match (e.on, e.at.as_str()) {
+                (true, _) if e.waits > 0 => format!("in use, {} new there", e.waits),
+                (true, _) => "in use".to_owned(),
+                (_, "") => "isn't set up here".to_owned(),
+                (_, at) => format!("off, in {at}"),
+            };
+            put!("{}: {}, {state}", e.name, e.title);
+        }
+        say("cheaphand use-config NAME shows what would come along, and asks.");
+        return Ok(());
+    };
+    let none = || {
+        Stop::usage(format!(
+            "cheaphand can't use the setup of {name}, only that of copilot, claude or agy"
+        ))
+    };
+    let tool = Tool::of(name).ok_or_else(none)?;
+    let e = { all.iter() }
+        .find(|e| e.name == tool.name())
+        .ok_or_else(none)?;
+    let title = &e.title;
+    if how == "off" {
+        drop_use(c, tool)?;
+        say(format!("Nothing of {title} is used in new sessions."));
+        return Ok(());
+    }
+    if e.at.is_empty() {
+        return Err(Stop::usage(format!(
+            "{title} isn't set up on this machine, so there is nothing of it to use"
+        )));
+    }
+    if how != "show" {
+        by_the_user(h)?;
+    }
+    for k in UseKind::ALL {
+        let some: Vec<_> = e.parts.iter().filter(|p| p.kind == k).collect();
+        if !some.is_empty() {
+            put!("{}", k.title());
+        }
+        for p in some {
+            let new = if e.on && p.new { "new: " } else { "" };
+            let about = if p.about.is_empty() { "" } else { "\n      " };
+            put!("  {new}{}{about}{}", p.name, p.about);
+        }
+    }
+    if e.parts.is_empty() {
+        put!("There is nothing in it that could be used here.");
+    }
+    if e.on && e.waits == 0 {
+        say(format!("The setup of {title} is in use."));
+        return Ok(());
+    }
+    if how == "show" {
+        return Ok(());
+    }
+    let question = if e.on {
+        "Use what is new there, too? [y/N]"
+    } else {
+        "Use all of this in cheaphand, too? [y/N]"
+    };
+    if !yes && !stdin().is_terminal() {
+        return Err(Stop::usage(
+            "Nobody is there to say yes to this. Add --yes if it is fine",
+        ));
+    }
+    if !yes && !matches!(ask(question).as_str(), "y" | "yes") {
+        say("Nothing was changed.");
+        return Ok(());
+    }
+    take_use(c, tool, Some(&e.seen))?;
+    say(format!(
+        "New sessions use the setup of {title}. cheaphand use-config {} off ends that.",
+        tool.name()
+    ));
     Ok(())
 }

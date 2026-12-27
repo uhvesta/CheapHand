@@ -19,6 +19,7 @@ use crate::limits::CompactRules;
 use crate::mcp::ServersOff;
 use crate::profile::read_rules;
 use crate::settings::{self, Setting};
+use crate::theirs::{Lent, Theirs, Tool};
 
 /// The environment that a session's settings and sign-in come from: that of whoever started it.
 /// Sessions of one terminal, and all that a session keeps it for, share one until they change it.
@@ -184,6 +185,10 @@ pub struct Config {
     /// The profile of new sessions, or `auto`, and those of some models by name.
     pub profile: String,
     pub profile_rules: Vec<(String, String)>,
+    /// The programs whose setup is used here too, the first being the first to be asked.
+    pub uses: Vec<Tool>,
+    /// Where those keep it.
+    pub(crate) theirs: Theirs,
     /// Remember the project's files before each message.
     pub snapshots: bool,
     /// The file as it was read.
@@ -221,6 +226,28 @@ pub fn home_dir(env: &Env) -> PathBuf {
     }
 }
 
+/// What a session has from the settings of another program, and what it would have without them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Borrowed {
+    pub model: Option<String>,
+    pub mode: Option<AgentMode>,
+    /// The program that the mode is from.
+    pub mode_of: Option<Tool>,
+    pub own_mode: AgentMode,
+    pub own_plan_model: String,
+}
+
+impl Borrowed {
+    /// Which of these are as they are for that.
+    pub fn told(&self, model: &str, mode: AgentMode) -> Vec<String> {
+        let model = self.model.as_deref() == Some(model);
+        let all = [("model", model), ("mode", self.mode == Some(mode))];
+        { all.iter().filter(|a| a.1) }
+            .map(|a| a.0.to_owned())
+            .collect()
+    }
+}
+
 impl Config {
     pub fn path(&self) -> PathBuf {
         self.home.join("config.json")
@@ -230,12 +257,10 @@ impl Config {
         let home = home_dir(env);
         let path = home.join("config.json");
         let raw = read_object(&path)?.unwrap_or_default();
-        Self::from_values(
-            home,
-            env.get("HOME").map(PathBuf::from).unwrap_or_default(),
-            raw,
-            &path,
-        )
+        let user_home = env.get("HOME").map(PathBuf::from).unwrap_or_default();
+        let mut c = Self::from_values(home, user_home, raw, &path)?;
+        c.theirs = Theirs::of(env, &c.user_home);
+        Ok(c)
     }
 
     /// What tells the file from one that was changed.
@@ -250,7 +275,9 @@ impl Config {
     pub(crate) fn read_again(&self) -> Result<Self, ConfigError> {
         let path = self.path();
         let raw = read_object(&path)?.unwrap_or_default();
-        Self::from_values(self.home.clone(), self.user_home.clone(), raw, &path)
+        let mut c = Self::from_values(self.home.clone(), self.user_home.clone(), raw, &path)?;
+        c.theirs = self.theirs.clone();
+        Ok(c)
     }
 
     /// The settings as they hold in a project: its own `.cheaphand/config.json` adds to the user's.
@@ -284,6 +311,7 @@ impl Config {
         match Self::from_values(self.home.clone(), self.user_home.clone(), all, &path) {
             Ok(mut c) => {
                 c.raw = self.raw.clone();
+                c.theirs = self.theirs.clone();
                 c.notes = self.notes.iter().cloned().chain(notes).collect();
                 c
             }
@@ -401,12 +429,65 @@ impl Config {
             prompt_file: expand(v.text("prompt_file")),
             profile: named("profile"),
             profile_rules: read_rules(&v.texts("profile_rules")).map_err(bad)?,
+            uses: v
+                .texts("use_config")
+                .iter()
+                .filter_map(|n| Tool::of(n))
+                .collect(),
+            theirs: Theirs::of(&Env::default(), &user_home),
             snapshots: flag("snapshots"),
             notes,
             home,
             user_home,
             raw: v,
         })
+    }
+
+    /// Takes over what the programs in use say of new sessions, where neither the user's own settings
+    /// nor the project's do. A model that Copilot is known not to have isn't taken.
+    /// Tells what was taken over.
+    pub(crate) fn borrow_settings(&mut self, lent: &[Lent], of: &[Tool]) -> Borrowed {
+        let before = self.clone();
+        let known = crate::profile::load_sizes(&self.home);
+        let there = |m: &str| {
+            let (name, _) = crate::core::tier_of(m);
+            !m.is_empty() && (known.is_empty() || known.contains_key(name))
+        };
+        // The names are Copilot's, and another provider has its own.
+        let copilots = self.provider.is_null();
+        if copilots
+            && self.model.is_empty()
+            && let Some(l) = lent.iter().find(|l| there(&l.model))
+        {
+            self.model.clone_from(&l.model);
+            if self.effort.is_empty() {
+                self.effort.clone_from(&l.effort);
+            }
+        }
+        if copilots
+            && self.plan_model.is_empty()
+            && let Some(l) = lent.iter().find(|l| there(&l.plan_model))
+        {
+            self.plan_model = [l.plan_model.as_str(), &l.plan_effort]
+                .join(" ")
+                .trim()
+                .to_owned();
+        }
+        if self.raw.at("mode").is_null()
+            && let Some(mode) = lent.iter().find_map(|l| l.mode)
+        {
+            self.mode = mode;
+        }
+        Borrowed {
+            model: { Some(&self.model) }
+                .filter(|m| **m != before.model)
+                .cloned(),
+            mode: Some(self.mode).filter(|m| *m != before.mode),
+            mode_of: { lent.iter().position(|l| l.mode.is_some()) }
+                .and_then(|i| of.get(i).copied()),
+            own_mode: before.mode,
+            own_plan_model: before.plan_model,
+        }
     }
 
     /// Whether `dir`, or a folder above it, is trusted, by whatever path either is named. A link in

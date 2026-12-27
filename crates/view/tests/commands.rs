@@ -358,6 +358,11 @@ const TYPED: &[&str] = &[
     "/plugins add",
     "/plugins add /nowhere",
     "/plugins frobnicate it",
+    "/use-config",
+    "/use-config claude",
+    "/use-config claude off",
+    "/use-config nobody",
+    "/use-config claude frobnicate",
     "/mcp",
     "/mcp off",
     "/mcp frobnicate it",
@@ -400,7 +405,7 @@ async fn in_state(state: &str) -> Option<Front> {
         says("Three numbers:\n```\n1 2 3\n```"),
         says("They are still there."),
     ];
-    let long = bash("sleep 60");
+    let long = bash("sleep 600");
     let script = match state {
         "new" => Script::new([]),
         "while it works" => Script::new(two.into_iter().chain([long])),
@@ -423,7 +428,7 @@ async fn in_state(state: &str) -> Option<Front> {
     match state {
         "while it works" => {
             f.submit("wait");
-            let runs = |c: &Chat| matches!(&c.entries.last().map(|e| &e.body), Some(Body::Call(c)) if c.args == "sleep 60");
+            let runs = |c: &Chat| matches!(&c.entries.last().map(|e| &e.body), Some(Body::Call(c)) if c.args == "sleep 600");
             f.until(runs).await;
         }
         "while it is summarized" => {
@@ -552,7 +557,7 @@ async fn what_changes_the_conversation_waits_for_what_is_at_work() {
         for kind in ["", "side", "intent"] {
             all.push(tokio::spawn(async move {
                 let late = says("The gist.").after(Duration::from_secs(120));
-                let script = Script::new([says("One."), bash("sleep 60")]);
+                let script = Script::new([says("One."), bash("sleep 600")]);
                 let mut f = Front::new(script.when("summary", [late])).await?;
                 if !kind.is_empty() {
                     f.beside(kind).await;
@@ -668,6 +673,80 @@ async fn plugins_and_skills_are_looked_after() {
         f.settle().await;
         assert!(last(&f).starts_with(says), "{line}: {}", last(&f));
     }
+}
+
+/// `/use-config` shows all of another program's setup first, and takes it after a yes.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_setup_of_another_program_is_shown_and_then_used() {
+    let Some(mut f) = Front::new(Script::new([says("Hello."), says("Hello again.")])).await else {
+        return;
+    };
+    let pick = |f: &mut Front, label: &str| {
+        let m = f.chat.menu.as_ref().expect("a list");
+        let item = m.shown().into_iter().find(|i| i.label == label);
+        let labels: Vec<_> = m.shown().iter().map(|i| i.label.clone()).collect();
+        let item = item.unwrap_or_else(|| panic!("no {label} in {labels:?}"));
+        let pick = item.pick.clone();
+        f.chat.pick(pick);
+    };
+    let system = |f: &Front| f.w.model.last("system", None);
+    f.w.write(".claude/CLAUDE.md", "Always say please.");
+    let settings = json!({"permissions": {"allow": ["Bash(npm test:*)"], "deny": ["Bash(rm:*)"]}});
+    f.w.write(".claude/settings.json", &settings.to_string());
+    let servers =
+        json!({"mcpServers": {"notes": {"command": "notes", "env": {"NOTES_KEY": "hush"}}}});
+    f.w.write(".claude.json", &servers.to_string());
+    f.turn("hi").await;
+    assert!(!system(&f).contains("say please"));
+    let before = f.chat.session.clone();
+    f.submit("/use-config");
+    f.settle().await;
+    pick(&mut f, "Claude Code");
+    f.settle().await;
+    let m = f.chat.menu.as_ref().unwrap();
+    assert!(
+        m.title.starts_with("Use the setup of Claude Code"),
+        "{}",
+        m.title
+    );
+    let all: Vec<_> = { m.shown().into_iter() }
+        .map(|i| (i.group, i.label.as_str(), i.hint.as_str()))
+        .collect();
+    let want = [
+        ("", "Use all of this", ""),
+        ("", "Not now", ""),
+        ("Starts programs", "notes", "server: notes with NOTES_KEY"),
+        ("Runs without asking", "npm test …", ""),
+        ("Is asked about or never runs", "deny rm …", ""),
+        ("Comes along as well", "~/.claude/CLAUDE.md", "instructions"),
+    ];
+    assert_eq!(all, want);
+    pick(&mut f, "Use all of this");
+    f.until(|c| c.ready && matches!(c.entries.last().map(|e| &e.body), Some(Body::Note(t)) if t.contains("is used from now on")))
+        .await;
+    assert_eq!(f.chat.session, before, "what was said stays");
+    f.turn("hi again").await;
+    assert!(system(&f).contains("Always say please."));
+    // Its rules show as its own, and are taken away there.
+    f.submit("/permissions");
+    f.settle().await;
+    let rules: Vec<_> = f
+        .chat
+        .rules
+        .iter()
+        .map(|r| (r.rule.as_str(), r.from.as_str()))
+        .collect();
+    assert_eq!(
+        rules,
+        [
+            ("bash(rm:*)", "Claude Code"),
+            ("bash(npm test:*)", "Claude Code")
+        ]
+    );
+    f.submit("/use-config claude off");
+    f.until(|c| c.ready && matches!(c.entries.last().map(|e| &e.body), Some(Body::Note(t)) if t.starts_with("Nothing of Claude Code")))
+        .await;
+    assert!(!f.w.read("home/config.json").contains("use_config"));
 }
 
 /// None is left out here without a reason.

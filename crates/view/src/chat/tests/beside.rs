@@ -23,6 +23,7 @@ fn ready(model: &str) -> Event {
         resumed: false,
         mode: AgentMode::Chat,
         permissions: Permissions::Ask,
+        lent: Vec::new(),
     }
 }
 

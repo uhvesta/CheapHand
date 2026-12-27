@@ -167,6 +167,14 @@ pub(crate) enum Task {
     Remove {
         name: String,
     },
+    /// The programs whose setup can be used here.
+    Uses,
+    Use {
+        name: String,
+        on: bool,
+        /// What the user was shown.
+        seen: Option<String>,
+    },
     Switch {
         skill: bool,
         name: String,
@@ -319,6 +327,11 @@ pub(crate) fn work(home: &Path, env: &Env, t: Task) -> Result<String, RpcError> 
         Task::Switch { skill, name, on } => {
             plugins::switch(&load(env)?, skill, &name, on)?;
             json_of(json!({}))
+        }
+        Task::Uses => json_of(plugins::uses(&load(env)?)),
+        Task::Use { name, on, seen } => {
+            plugins::switch_use(&load(env)?, &name, on, seen.as_deref())?;
+            json_of(plugins::uses(&load(env)?))
         }
         Task::Export {
             cwd,
@@ -487,7 +500,7 @@ fn folder(env: &Env, cwd: &Path, trust: bool) -> Result<FolderInfo, RpcError> {
         },
         space: cheaphand_core::space_of(&c.home, cwd).is_some_and(|s| s == cwd),
         trusted: k.place.trusted && k.changed.is_empty(),
-        has_files: k.place.has_project_files(),
+        has_files: k.place.has_project_files(&c.uses),
         // The rest is for the model alone.
         skills: k
             .skills

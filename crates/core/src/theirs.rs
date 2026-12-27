@@ -1,25 +1,111 @@
-//! What the user has set up in Claude Code and Copilot CLI: their folders, and the plugins that are
-//! on there. Of those plugins only the words count, which are skills, commands and named agents.
-//! What would start a program, such as a hook or a server, waits until it is added here too.
+//! What the user has set up in Copilot CLI, Claude Code and Antigravity. The words of the first two,
+//! which are skills, commands and named agents, also those of their plugins, are used in any case.
+//! The rest, such as servers, hooks and rules, is used once the user says so with `/use-config`, and
+//! what starts a program or runs without a question only as it was when they did.
+
+mod cover;
+mod rules;
+mod seen;
+mod setup;
+#[cfg(test)]
+mod tests;
+mod uses;
+mod words;
 
 use std::fs;
+use std::io::{self, ErrorKind, Read as _};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
+use rustix::fs::OFlags;
 use serde_json::Value;
 
+pub(crate) use self::cover::covered;
+pub(crate) use self::rules::{Missing, Source, told};
+pub(crate) use self::setup::{Lent, with_env};
+pub use self::uses::{UseError, drop_use, look_at_uses, take_use};
+pub(crate) use self::uses::{Used, borrow};
+pub(crate) use self::words::{Kind, Scope, words_of_project};
 use crate::config::Env;
 use crate::install::{inside, market, placed_at};
 use crate::json::Json;
-use crate::plugins::{Plugin, read_plugin, read_words};
+use crate::plugins::{Plugin, read_entry, read_plugin};
 
 pub(crate) const CLAUDE: &str = "Claude Code";
 pub(crate) const COPILOT: &str = "Copilot CLI";
 
-/// Where the two keep what is the user's own.
-#[derive(Debug, Clone)]
+/// Another program whose setup can be used here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tool {
+    Copilot,
+    Claude,
+    Agy,
+}
+
+impl Tool {
+    pub const ALL: [Self; 3] = [Self::Copilot, Self::Claude, Self::Agy];
+
+    /// Its name in the settings, which is that of its command.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Copilot => "copilot",
+            Self::Claude => "claude",
+            Self::Agy => "agy",
+        }
+    }
+
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::Copilot => COPILOT,
+            Self::Claude => CLAUDE,
+            Self::Agy => "Antigravity",
+        }
+    }
+
+    /// What a project may hold for it alone, besides words that are read there in any case.
+    pub(crate) const fn of_projects(self) -> &'static [&'static str] {
+        match self {
+            Self::Copilot => &[
+                ".github/copilot/settings.json",
+                ".github/copilot/settings.local.json",
+            ],
+            Self::Claude => &[".claude/settings.json", ".claude/settings.local.json"],
+            Self::Agy => &[
+                ".agents/mcp_config.json",
+                ".agents/agents",
+                ".agents/rules",
+                ".agents/AGENTS.md",
+                ".agents/GEMINI.md",
+                "GEMINI.md",
+            ],
+        }
+    }
+
+    /// The one that somebody means by this.
+    pub fn of(name: &str) -> Option<Self> {
+        match name.trim().to_lowercase().as_str() {
+            "copilot" | "copilot-cli" | "github-copilot" => Some(Self::Copilot),
+            "claude" | "claude-code" => Some(Self::Claude),
+            "agy" | "antigravity" => Some(Self::Agy),
+            _ => None,
+        }
+    }
+}
+
+/// Where they keep what is the user's own.
+#[derive(Debug, Clone, Default)]
 pub(crate) struct Theirs {
+    pub user_home: PathBuf,
     pub claude: PathBuf,
+    /// Where Claude Code has its servers.
+    pub claude_json: PathBuf,
+    /// Where an organization has its settings for Claude Code, and the files of which only macOS
+    /// knows all that is in them.
+    pub claude_managed: Vec<PathBuf>,
+    pub claude_policies: Vec<PathBuf>,
     pub copilot: PathBuf,
+    /// The folder that Antigravity shares with Gemini CLI.
+    pub gemini: PathBuf,
 }
 
 impl Theirs {
@@ -28,9 +114,23 @@ impl Theirs {
             Some(d) => PathBuf::from(d),
             None => user_home.join(usual),
         };
+        let claude = named("CLAUDE_CONFIG_DIR", ".claude");
+        let moved = env.get("CLAUDE_CONFIG_DIR").is_some_and(|d| !d.is_empty());
+        let beside = if moved { &claude } else { user_home };
+        let policies = Path::new("/Library/Managed Preferences");
+        let user = user_home.file_name().unwrap_or_default();
+        let policy = "com.anthropic.claudecode.plist";
         Self {
-            claude: named("CLAUDE_CONFIG_DIR", ".claude"),
+            user_home: user_home.to_owned(),
+            claude_json: beside.join(".claude.json"),
+            claude,
+            claude_managed: vec![
+                "/etc/claude-code".into(),
+                "/Library/Application Support/ClaudeCode".into(),
+            ],
+            claude_policies: vec![policies.join(policy), policies.join(user).join(policy)],
             copilot: named("COPILOT_HOME", ".copilot"),
+            gemini: user_home.join(".gemini"),
         }
     }
 
@@ -63,10 +163,43 @@ impl Theirs {
         out
     }
 
+    /// The files and folders of which one is there where the program was set up.
+    fn marks(&self, tool: Tool) -> Vec<PathBuf> {
+        let in_it = |d: &Path, names: &[&str]| names.iter().map(|n| d.join(n)).collect::<Vec<_>>();
+        match tool {
+            // The runtime makes the folder, too.
+            Tool::Copilot => in_it(
+                &self.copilot,
+                &[
+                    "settings.json",
+                    "mcp-config.json",
+                    "config.json",
+                    "permissions-config.json",
+                    "copilot-instructions.md",
+                    "hooks",
+                    "skills",
+                    "agents",
+                ],
+            ),
+            Tool::Claude => vec![self.claude_json.clone(), self.claude.clone()],
+            Tool::Agy => in_it(&self.gemini, &["antigravity-cli", "config"]),
+        }
+    }
+
+    /// Its folder, where the program was set up here.
+    pub fn found(&self, tool: Tool) -> Option<PathBuf> {
+        let there = self.marks(tool).iter().any(|m| m.exists());
+        there.then(|| match tool {
+            Tool::Copilot => self.copilot.clone(),
+            Tool::Claude => self.claude.clone(),
+            Tool::Agy => self.gemini.clone(),
+        })
+    }
+
     /// The plugins that are on in one of the two, each with whose it is. `home` is cheaphand's own
     /// folder.
     pub fn plugins(&self, home: &Path) -> Vec<(&'static str, Plugin)> {
-        let claude = self.of_claude(home).into_iter().map(|p| (CLAUDE, p));
+        let claude = self.of_claude(home, &[]).into_iter().map(|p| (CLAUDE, p));
         let copilot = self.of_copilot(home).into_iter().map(|p| (COPILOT, p));
         let mut out: Vec<(&'static str, Plugin)> = Vec::new();
         for (whose, p) in claude.chain(copilot) {
@@ -77,12 +210,13 @@ impl Theirs {
         out
     }
 
-    fn of_claude(&self, home: &Path) -> Vec<Plugin> {
+    /// Those of Claude Code but for `torn`, which only some projects have on.
+    pub(crate) fn of_claude(&self, home: &Path, torn: &[String]) -> Vec<Plugin> {
         let there = read(&self.claude.join("plugins/installed_plugins.json"));
         let settings = read(&self.claude.join("settings.json"));
         let mut out = Vec::new();
         for (id, installs) in there.members("plugins") {
-            if is_off(&settings, id) {
+            if is_off(&settings, id) || torn.contains(id) {
                 continue;
             }
             // One for a single project is a matter of that project.
@@ -97,7 +231,31 @@ impl Theirs {
         out
     }
 
-    fn of_copilot(&self, home: &Path) -> Vec<Plugin> {
+    /// Those of Claude Code that are only for some project around `at`. They aren't used here.
+    fn elsewhere_of_claude(&self, home: &Path, at: &[&Path], torn: &[String]) -> Vec<Plugin> {
+        let there = read(&self.claude.join("plugins/installed_plugins.json"));
+        let settings = read(&self.claude.join("settings.json"));
+        let mut out = Vec::new();
+        for (id, installs) in there.members("plugins") {
+            let all = installs.as_array().map_or(&[][..], Vec::as_slice);
+            let all_have = all.iter().any(|i| i.text("scope") == "user");
+            let torn = torn.contains(id);
+            if all_have && !torn && !is_off(&settings, id) {
+                continue;
+            }
+            let (name, _) = id.split_once('@').unwrap_or((id, ""));
+            for i in all.iter().filter(|i| torn || i.text("scope") != "user") {
+                let of = Path::new(i.text("projectPath"));
+                if torn || of.as_os_str().is_empty() || at.contains(&of) {
+                    let root = Path::new(i.text("installPath"));
+                    out.extend(words(home, root, name, i.at("entryDeclarations")));
+                }
+            }
+        }
+        out
+    }
+
+    pub(crate) fn of_copilot(&self, home: &Path) -> Vec<Plugin> {
         let there = read(&self.copilot.join("config.json"));
         let settings = read(&self.copilot.join("settings.json"));
         let mut out = Vec::new();
@@ -145,7 +303,7 @@ fn words(home: &Path, root: &Path, name: &str, entry: &Value) -> Option<Plugin> 
     }
     let mut p = read_plugin(home, root).unwrap_or_default();
     if p.root.as_os_str().is_empty() {
-        p = read_words(root, entry);
+        p = read_entry(home, root, name, entry);
     }
     name.clone_into(&mut p.name);
     Some(p)
@@ -153,8 +311,87 @@ fn words(home: &Path, root: &Path, name: &str, entry: &Value) -> Option<Plugin> 
 
 /// The JSON object in a file, which may have comments, or nothing.
 fn read(path: &Path) -> Value {
-    let text = fs::read_to_string(path).unwrap_or_default();
-    serde_json::from_str(&strict(&text)).unwrap_or_default()
+    json_in(path).unwrap_or_default()
+}
+
+/// The same, with what is wrong with a file that is there. An empty one has nothing in it.
+fn json_in(path: &Path) -> Result<Value, String> {
+    object(text_in(path, MOST_OF_USERS)?)
+}
+
+/// The same for a file of a project. In one that isn't trusted anything may lie, such as a link to a
+/// file elsewhere, which is none of its own.
+fn json_of(root: &Path, file: &str, trusted: bool) -> Result<Value, String> {
+    let at = root.join(file);
+    let real = |p: &Path| fs::canonicalize(p).ok();
+    if !trusted
+        && let (Some(at), Some(root)) = (real(&at), real(root))
+        && !at.starts_with(root)
+    {
+        return Err("it is a link that leads out of the project".to_owned());
+    }
+    object(text_in(&at, MOST_OF_PROJECTS)?)
+}
+
+fn object(text: Option<String>) -> Result<Value, String> {
+    let text = strict(&text.unwrap_or_default());
+    if text.trim().is_empty() {
+        return Ok(Value::Null);
+    }
+    let v: Value = serde_json::from_str(&text).map_err(|e| setup::bad(&e))?;
+    if v.is_object() {
+        Ok(v)
+    } else {
+        Err("it isn't a JSON object".to_owned())
+    }
+}
+
+/// Most bytes that are read of a file. Claude Code keeps a lot in one of the user's.
+const MOST_OF_USERS: u64 = 64 << 20;
+const MOST_OF_PROJECTS: u64 = 4 << 20;
+
+/// What is in a file, or none where there is no such file. Something that never ends, or that
+/// somebody would have to write to first, isn't read.
+fn text_in(path: &Path, most: u64) -> Result<Option<String>, String> {
+    let cant = |e: &io::Error| format!("it can't be read ({})", crate::store::in_words(e));
+    let mut how = fs::OpenOptions::new();
+    how.read(true)
+        .custom_flags(OFlags::NONBLOCK.bits().cast_signed());
+    let file = match how.open(path) {
+        Ok(f) => f,
+        Err(e) if [ErrorKind::NotFound, ErrorKind::NotADirectory].contains(&e.kind()) => {
+            // A link to nowhere is no file, but somebody put it there.
+            return if path.is_symlink() {
+                Err("it is a link that leads nowhere".to_owned())
+            } else {
+                Ok(None)
+            };
+        }
+        Err(e) => return Err(cant(&e)),
+    };
+    if !file.metadata().map_err(|e| cant(&e))?.is_file() {
+        return Err("it isn't a file".to_owned());
+    }
+    let mut out = Vec::new();
+    { file.take(most + 1) }
+        .read_to_end(&mut out)
+        .map_err(|e| cant(&e))?;
+    if out.len() as u64 > most {
+        return Err("it is too large".to_owned());
+    }
+    String::from_utf8(out)
+        .map(Some)
+        .map_err(|_| "it isn't text".to_owned())
+}
+
+/// The texts in a list, with none where nothing is said. `None` stands for something else, which
+/// nobody can go by.
+fn texts_of(v: &Value) -> Option<Vec<String>> {
+    match v {
+        Value::Null => Some(Vec::new()),
+        Value::Array(l) => l.iter().map(|x| x.as_str().map(str::to_owned)).collect(),
+        _ => None,
+    }
 }
 
 fn entries(dir: &Path) -> Vec<PathBuf> {
@@ -170,7 +407,10 @@ fn folders(dir: &Path) -> Vec<PathBuf> {
 
 /// All that stands before a colon in a file of JSON, however loosely it is written.
 fn names_in_file(path: &Path) -> Vec<String> {
-    let text = fs::read(path).unwrap_or_default();
+    let text = Some(path)
+        .filter(|p| p.is_file())
+        .and_then(|p| fs::read(p).ok());
+    let text = text.unwrap_or_default();
     names_in_json(&strict(&String::from_utf8_lossy(&text)))
 }
 
@@ -258,7 +498,7 @@ pub(crate) fn strict(text: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+mod plugin_tests {
     use serde_json::json;
 
     use super::*;

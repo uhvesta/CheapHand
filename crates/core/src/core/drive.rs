@@ -131,7 +131,7 @@ fn check_of(answer: &str) -> Check {
 }
 
 impl Core {
-    pub(super) fn set_mode(&mut self, mode: AgentMode, fx: &mut Fx) {
+    pub fn set_mode(&mut self, mode: AgentMode, fx: &mut Fx) {
         if mode == self.mode {
             return self.push_mode(fx);
         }
@@ -251,6 +251,7 @@ impl Core {
         self.open_calls.clear();
         self.doomed.clear();
         self.weighed.clear();
+        self.agreed.clear();
         self.running = false;
         self.landing.checking = false;
         self.settle_all(fx);

@@ -24,7 +24,7 @@ pub use api::{
     Archived, Commit, Earlier, FileText, FolderFiles, FolderInfo, Kept, Losses, OpenSession,
     Opened, PluginAdded, PluginEntry, PluginList, PluginOffer, PluginsUpdated, PullEntry, PullList,
     PullNote, Pulled, Reviewed, SaidIn, ServerInfo, SessionEntry, SessionList, ShellInfo,
-    SkillEntry, SkillList,
+    SkillEntry, SkillList, UseEntry, UseKind, UseList, UsePart,
 };
 pub use carry::{
     Checkout, Going, GoingFile, GoingRoot, GoingSession, Haul, How, Known, Leg, Needs, Parcel,

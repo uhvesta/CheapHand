@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use cheaphand_core::{
-    Agent, CantStart, Config, Env, Errand, HANDED, Runtimes, ServersOff, Start, Want, Word,
+    Agent, CantStart, Config, Env, Errand, HANDED, Runtimes, ServersOff, Start, Tool, Want, Word,
     copy_foreign, delete_sessions, drop_empty_space, find_runtime, is_foreign, list_sessions,
     load_about, load_session, losses, make_space, now_ms, remove_space, save_about, space_of,
 };
@@ -146,6 +146,8 @@ pub(crate) struct Hub {
     rests: Duration,
     /// The MCP servers that were off when that was last looked up.
     servers_off: Option<ServersOff>,
+    /// The programs whose setup is in use.
+    uses: Vec<Tool>,
     /// How many AI credits may be used after the user's last word, by what they were told of last.
     pub(crate) most_credits: u64,
     keep_warm: bool,
@@ -225,6 +227,7 @@ pub(crate) async fn run(
     let settings = Config::load(&env).ok();
     let most_credits = settings.as_ref().map_or(0, |c| c.most_credits);
     let keep_warm = settings.as_ref().is_some_and(|c| c.keep_warm);
+    let uses = settings.as_ref().map_or(Vec::new(), |c| c.uses.clone());
     let servers_off = settings.map(|c| c.servers_off);
     let rests = rests_after(&env);
     let mut h = Hub {
@@ -235,6 +238,7 @@ pub(crate) async fn run(
         untidy: Vec::new(),
         tidies: false,
         servers_off,
+        uses,
         most_credits,
         keep_warm,
         env,
@@ -638,8 +642,8 @@ impl Hub {
         }
     }
 
-    /// Has every open session look which MCP servers the user turned off, how many credits it may use
-    /// and whether it keeps the cache warm, if that isn't what it was. They do so by themselves before
+    /// Has every open session look which MCP servers the user turned off, which programs' setup is no
+    /// longer in use, how many credits it may use and whether it keeps the cache warm, if that isn't what it was. They do so by themselves before
     /// each request to the model, and one that is only looked at would keep the servers running.
     pub(crate) fn look_at_servers(&mut self) {
         if self.live.is_empty() {
@@ -653,10 +657,12 @@ impl Hub {
         if self.live.is_empty() {
             return;
         }
+        let uses = std::mem::replace(&mut self.uses, c.uses.clone());
         let before = self.servers_off.replace(c.servers_off.clone());
         if before.is_none_or(|b| b == c.servers_off)
             && most == c.most_credits
             && warm == c.keep_warm
+            && uses == c.uses
         {
             return;
         }
@@ -938,6 +944,14 @@ impl Hub {
             "plugin.add" => Task::Add {
                 cwd: text("cwd"),
                 source: text("source"),
+            },
+            "use.list" => Task::Uses,
+            "use.set" => Task::Use {
+                name: text("name"),
+                on: p["on"]
+                    .as_bool()
+                    .ok_or_else(|| RpcError::bad("use.set: \"on\" is true or false."))?,
+                seen: p["seen"].as_str().map(str::to_owned),
             },
             "plugin.update" => Task::Update { name: text("name") },
             "plugin.remove" => Task::Remove { name: text("name") },

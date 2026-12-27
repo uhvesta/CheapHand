@@ -47,7 +47,7 @@ pub(crate) use servers::LOGIN_TO;
 use swap::{Moving, Stage, Withheld};
 
 use crate::between::{Bounds, find_session, from_other};
-use crate::config::expand_home;
+use crate::config::{Borrowed, expand_home};
 use crate::filetools::{FileCall, Seen};
 use crate::json::Json;
 use crate::limits::CompactRules;
@@ -437,8 +437,15 @@ pub(crate) struct Core {
     doomed: Vec<(String, String)>,
     /// The calls that were judged, each with its command. A hook can let one run without.
     weighed: Vec<(String, String)>,
+    /// The calls of servers' tools that the user was asked about before they were made, each with the
+    /// tool. The server is asked for it only then, and no hook there comes in between.
+    agreed: Vec<(String, String)>,
+    /// The calls that a hook let run, and that wait for the user's word all the same.
+    let_by_hook: Vec<Value>,
     /// The files of calls that were judged and haven't run yet.
     looked: Vec<(String, Seen)>,
+    /// What it has from the settings of other programs.
+    pub lent: Borrowed,
     pub title: String,
     /// The user gave the title, so the runtime's own don't replace it.
     pub named: bool,
@@ -1651,6 +1658,9 @@ impl Core {
         let call = data.text("toolCallId").to_owned();
         let name = data.text("toolName");
         let args = data.at("arguments");
+        if !self.is_judged(&call, args) && !self.is_doomed(&call) && self.needs_a_word(name, args) {
+            return self.hold_call(data, fx);
+        }
         let refuse =
             |fx: &mut Fx, why: &str| fx.results.push((call.clone(), why.to_owned(), false));
         self.tools_run += 1;
@@ -1666,7 +1676,8 @@ impl Core {
         };
         let to_other = matches!(doer, Doer::Agent) && !args.text("session").is_empty();
         let rule = if to_other { "session" } else { name };
-        if let Some(why) = self.holds_back(&call, rule, args.text("command")) {
+        // The rules may have changed since it was judged.
+        if let Some(why) = self.rules.forbids(rule, args.text("command")) {
             return refuse(fx, &format!("not run: {why}"));
         }
         let limit = match args.num("timeout") {

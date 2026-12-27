@@ -127,7 +127,7 @@ impl Chat {
 
     /// Something of what a session loads has changed. One in which nothing was said yet is opened
     /// again; any other goes on as it began. `why` is told, unless there is none.
-    fn changed(&mut self, why: &str) {
+    pub(super) fn changed(&mut self, why: &str) {
         if self.ready && !self.busy && !self.has_talk() {
             return self.start_over(why);
         }
@@ -268,7 +268,11 @@ impl Chat {
             .iter()
             .map(|p| {
                 let label = format!("{} {}", p.name, p.version);
-                let whose = if p.project { ", this project's" } else { "" };
+                let whose = match p.theirs.as_str() {
+                    "" if p.project => ", this project's".to_owned(),
+                    "" => String::new(),
+                    other => format!(", from {other}"),
+                };
                 let hint = format!("{}{whose}  {}", on_off(p.on), p.brings);
                 Item::new(label.trim_end(), hint, Pick::Plugin(p.name.clone()))
             })
