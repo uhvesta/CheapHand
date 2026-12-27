@@ -27,6 +27,8 @@ struct Front {
     answers: mpsc::Receiver<(Ask, Result<Value, String>)>,
     /// What the chat did besides asking the server.
     did: Vec<String>,
+    /// Whether it went elsewhere, such as to another page, which no line of the conversation tells.
+    went: bool,
     waiting: usize,
 }
 
@@ -78,6 +80,7 @@ impl Front {
             told,
             answers,
             did: Vec::new(),
+            went: false,
             waiting: 0,
         };
         f.until(|c| c.ready).await;
@@ -127,7 +130,9 @@ impl Front {
                 Effect::Machine(w) => self.did.push(format!("machines: {w:?}")),
                 Effect::Leave(how) => self.did.push(format!("left: {how:?}")),
                 Effect::Draft(t) if !t.is_empty() => self.did.push(format!("in the box: {t:?}")),
-                _ => {}
+                Effect::Draft(_) | Effect::Remember(_) | Effect::Notify(_) | Effect::Put { .. } => {
+                }
+                _ => self.went = true,
             }
         }
         let mut any = false;
@@ -184,6 +189,7 @@ impl Front {
         let last = self.chat.entries.last().map_or(0, |e| e.key);
         self.submit(text);
         self.did.clear();
+        self.went = false;
         // Something comes of every command, though for some it takes a program or two.
         let from = Instant::now();
         let before = (self.chat.mode, self.chat.permissions);
@@ -197,9 +203,13 @@ impl Front {
                 || c.session != session
                 || !c.line().is_empty()
                 || !f.did.is_empty()
+                || f.went
         };
         while !told(self) && from.elapsed() < Duration::from_secs(5) {
-            self.pump().await;
+            // What is pinned shows in no line, but it is there once the server has answered.
+            if self.pump().await && text.starts_with("/intent pin") && self.waiting == 0 {
+                break;
+            }
         }
         self.settle().await;
         if rested || (asked && self.chat.questions.is_empty()) {
