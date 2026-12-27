@@ -197,6 +197,7 @@ impl Screen {
                 e => out.push(e),
             }
         }
+        self.mind_modes();
         out
     }
 
@@ -219,6 +220,13 @@ impl Screen {
         if let Some((text, caret)) = self.chat.typed(text, caret) {
             self.editor.mend(text, caret);
         }
+        self.mind_modes();
+    }
+
+    /// A sub-agent runs no commands of the user's, and an answer may begin with anything.
+    fn mind_modes(&mut self) {
+        let has = !self.chat.of_agent && !self.chat.answers_now();
+        self.editor.take_modes(has);
     }
 
     // ------------------------------------------------------------ the transcript by line
@@ -986,7 +994,13 @@ impl Screen {
             if self.editor.is_empty() && !self.chat.busy && self.chat.questions.is_empty() {
                 l.add(self.hint, QUIET);
             }
-            let r = if self.editor.is_empty() {
+            if let Some(shell) = self.chat.shell().filter(|_| self.editor.is_blank()) {
+                l.add(
+                    fit(shell.hint(), self.width.saturating_sub(EDGE + 1)),
+                    QUIET,
+                );
+            }
+            let r = if self.editor.is_blank() {
                 r.clone()
             } else {
                 let at = (EDGE, y + i);

@@ -397,7 +397,7 @@ impl Screen {
         if row >= input.row
             && self.low.part_at(row) != Some(low::Part::Foot)
             && self.target(col, row).is_none()
-            && !self.editor.is_empty()
+            && !self.editor.is_blank()
         {
             let row = row - input.row + input.first;
             self.editor

@@ -6,6 +6,7 @@ use cheaphand_protocol::{Command, Opened, pull_of};
 use serde::Deserialize;
 
 use super::ask::Ask;
+use super::shell::shell_word;
 use super::{Chat, Effect, Leaving};
 
 /// Where a folder is on GitHub, as the server says it.
@@ -29,13 +30,7 @@ pub fn app_link(session: &str, pull: Option<&str>) -> String {
 
 /// The command that goes on with a session in Copilot CLI.
 pub fn cli_command(session: &str, cwd: &str) -> String {
-    let plain = |c: char| c.is_alphanumeric() || "/._-+@%:,=~".contains(c);
-    let cwd = if !cwd.is_empty() && cwd.chars().all(plain) && !cwd.starts_with(['~', '-']) {
-        cwd.to_owned()
-    } else {
-        format!("'{}'", cwd.replace('\'', "'\\''"))
-    };
-    format!("cd {cwd} && copilot --resume={session}")
+    format!("cd {} && copilot --resume={session}", shell_word(cwd))
 }
 
 /// Text as a link can have it.

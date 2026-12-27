@@ -220,6 +220,19 @@ impl Shell {
             page,
         };
         let leave = nearest(open);
+        // The mode of the message box is nearer than anything else.
+        let shell = |d: &Desk| {
+            let t = d.in_view();
+            let beside = t.beside.as_ref().is_some_and(|b| b.chat.shell().is_some());
+            (t.chat.shell().is_some(), beside)
+        };
+        let (shell, beside) = self.store.with_state(shell);
+        if leave == Leave::Beside && at == At::Beside && beside {
+            return self.send(Action::DoBeside(Do::Escape), window, cx);
+        }
+        if leave == Leave::Turn && at == At::Message && shell {
+            return self.act(Do::Escape, window, cx);
+        }
         // What was opened in the conversation is nearer than all that Escape does to it.
         let near = match leave {
             Leave::Turn => true,

@@ -223,6 +223,7 @@ impl Theme {
             Ink::Warn => self.warn,
             Ink::Danger => self.danger,
             Ink::Pilot => self.pilot,
+            Ink::Shell => self.kind,
             Ink::Code(t) => match t {
                 Token::Plain => return s,
                 Token::Comment => self.faint,

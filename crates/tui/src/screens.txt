@@ -1311,6 +1311,58 @@ $ touch a && …  asks
   ↑ ↓ moves · Enter accepts · Tab next · Ctrl-D declines · Esc cancels
 ────────────────────────────────────────────────────────────────────────
 
+=== shell mode
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+  ~/shop
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃ Run a shell command, or type ! again to keep it from the model
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Shell · Asks first · Esc leaves shell mode    12.3k/160k · gpt-x high
+
+=== shell mode, kept from the model
+╭──────────────────────────────────────────────────────────────────────╮
+│                   │  /          commands, and /help for all of it    │
+│  cheaphand 0.2.0  │  @          name a file                          │
+│  ~/shop           │  !          run a command yourself               │
+│                   │  Shift-Tab  chat, plan or autopilot              │
+│                   │  Ctrl-P     what runs without asking             │
+╰──────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+  ~/shop
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃ Run a shell command that the model doesn't see
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  Shell, kept from the model · Asks first · Esc leaves shell mode
+
 === the checkpoints of a session
 ╭──────────────────────────────────────────────────────────────────────╮
 │                   │  /          commands, and /help for all of it    │
@@ -1347,7 +1399,7 @@ $ touch a && …  asks
 ╰──────────────────────────────────────────────────────────────────────╯
   /            commands               Up, Ctrl-R   take back, or earlier
   @            name a file            Ctrl-G       write in your editor
-  !            run a command          Ctrl-V       paste a picture
+  !            run a shell command    Ctrl-V       paste a picture
   Shift-Tab    chat, plan, autopilot  Ctrl-O       open or fold all
   Ctrl-P       what runs unasked      Ctrl-T       open or fold thoughts
   Alt-P        pick a model           Ctrl-F       look for words

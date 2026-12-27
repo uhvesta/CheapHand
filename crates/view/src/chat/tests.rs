@@ -12,6 +12,7 @@ mod earlier;
 mod line;
 mod models;
 mod pasted;
+mod shell;
 mod work;
 
 const S: &str = "s1";

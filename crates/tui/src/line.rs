@@ -23,6 +23,8 @@ pub(crate) enum Ink {
     Danger,
     /// The agent goes on by itself.
     Pilot,
+    /// A command of the user's own.
+    Shell,
     Code(Token),
     /// Code on a line that came or went, which has the color of that where nothing shows it behind
     /// the line.

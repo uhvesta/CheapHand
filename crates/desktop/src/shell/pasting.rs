@@ -9,7 +9,10 @@ use std::sync::Arc;
 use cheaphand_text::{LONG_PASTE, file_word, lines_of, plural, without_paths};
 use cheaphand_view::{Chat, Entry, Painted, clean, guess};
 use gpui::base::Textarea;
-use gpui::base::input::{Copy, Cut, InlineToken, InputContent, Paste, TextareaState};
+use gpui::base::input::{
+    Backspace, Copy, Cut, DeleteToBeginningOfLine, DeleteToPreviousWordStart, InlineToken,
+    InputContent, Paste, TextareaState,
+};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, ClipboardEntry, ClipboardItem, Context, DragMoveEvent, Entity, ExternalPaths,
@@ -84,6 +87,13 @@ fn content(c: &Chat, text: &str) -> InputContent {
     out
 }
 
+/// What a message box says while it is empty; `usual` is for messages.
+pub(super) fn hint_of(c: &Chat, usual: &str) -> String {
+    let shell = c.shell().map(|s| s.hint().to_owned());
+    let hint = shell.or_else(|| c.box_is_for());
+    hint.unwrap_or_else(|| usual.to_owned())
+}
+
 /// The pill itself.
 fn pill(l: &Look, name: String) -> gpui::Div {
     div()
@@ -141,6 +151,78 @@ impl Shell {
         e.capture_action(cx.listener(Self::on_paste))
             .capture_action(cx.listener(|this, _: &Copy, window, cx| this.after_copy(window, cx)))
             .capture_action(cx.listener(|this, _: &Cut, window, cx| this.after_copy(window, cx)))
+            .capture_action(cx.listener(|this, _: &Backspace, window, cx| {
+                this.leave_mode(window, cx);
+            }))
+            .capture_action(
+                cx.listener(|this, _: &DeleteToPreviousWordStart, window, cx| {
+                    this.leave_mode(window, cx);
+                }),
+            )
+            .capture_action(
+                cx.listener(|this, _: &DeleteToBeginningOfLine, window, cx| {
+                    this.leave_mode(window, cx);
+                }),
+            )
+    }
+
+    /// Tells the chat of a message box what is in there now.
+    pub(super) fn box_changed(
+        &mut self,
+        beside: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let marks = self.marks_of[usize::from(beside)].clone();
+        self.box_holds(beside, &marks, window, cx);
+        self.mind_pills(beside, cx);
+    }
+
+    /// The same, with `marks` in front of it. One that was just typed there goes over into the mode.
+    fn box_holds(
+        &mut self,
+        beside: bool,
+        marks: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let m = self.box_of(beside).clone();
+        let (text, caret) = (m.read(cx).value().to_string(), m.read(cx).cursor());
+        let whole = format!("{marks}{text}");
+        let typed = Do::Typed {
+            text: whole.clone(),
+            caret: marks.len() + caret,
+        };
+        self.act_in(beside, typed, window, cx);
+        self.store.clone().with_state(|d| {
+            // Where the chat holds something else, the box is filled with that.
+            let Some(c) = chat(d, beside).filter(|c| c.draft() == whole) else {
+                return;
+            };
+            let begins = c.shell().map_or(0, |s| s.begins).max(marks.len());
+            whole[..begins].clone_into(&mut self.marks_of[usize::from(beside)]);
+            let new = begins - marks.len();
+            if new > 0 {
+                m.update(cx, |m, cx| {
+                    m.set_value(content(c, &text[new..]), window, cx);
+                    let at = caret.saturating_sub(new);
+                    m.set_selected_range(at..at, cx);
+                });
+            }
+        });
+    }
+
+    /// Backspace with nothing before the caret takes a `!` away, and so leaves the mode.
+    fn leave_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(beside) = self.writes_in(window, cx) else {
+            return;
+        };
+        let m = self.box_of(beside).read(cx);
+        let mut marks = self.marks_of[usize::from(beside)].clone();
+        if m.cursor() == 0 && m.selected_range().is_empty() && marks.pop().is_some() {
+            cx.stop_propagation();
+            self.box_holds(beside, &marks, window, cx);
+        }
     }
 
     /// A message box, in which a pill stands for each long text that was pasted.
@@ -158,23 +240,26 @@ impl Shell {
                 )
             })
             .on_token_click(move |e, window, cx| {
-                let it = Do::OpenPaste {
-                    word: e.token().id().to_string(),
-                    at: e.range().end,
-                };
-                let _ = shell.update(cx, |this, cx| this.act_in(beside, it, window, cx));
+                let (word, end) = (e.token().id().to_string(), e.range().end);
+                let _ = shell.update(cx, |this, cx| {
+                    let at = this.marks_of[usize::from(beside)].len() + end;
+                    this.act_in(beside, Do::OpenPaste { word, at }, window, cx);
+                });
             })
     }
 
     /// Fills a message box with the draft of its chat.
     pub(super) fn fill_box(
-        &self,
+        &mut self,
         beside: bool,
         c: &Chat,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let content = content(c, c.draft());
+        let begins = c.shell().map_or(0, |s| s.begins);
+        let (marks, text) = c.draft().split_at(begins);
+        marks.clone_into(&mut self.marks_of[usize::from(beside)]);
+        let content = content(c, text);
         self.box_of(beside).update(cx, |m, cx| {
             let end = content.text().len();
             m.set_value(content, window, cx);
@@ -190,8 +275,10 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let begins = self.marks_of[usize::from(beside)].len();
+        let at = put.at.start.saturating_sub(begins)..put.at.end.saturating_sub(begins);
         self.box_of(beside).update(cx, |m, cx| {
-            m.set_selected_range(put.at.clone(), cx);
+            m.set_selected_range(at, cx);
             m.replace(put.text.clone(), window, cx);
         });
         // A button had the keys.
@@ -351,7 +438,8 @@ impl Shell {
             let c = chat(d, beside).filter(|c| c.opened_paste().is_none())?;
             let (at, p) = c.pastes().at(&text, caret)?;
             let word = p.word.clone();
-            Some(Do::OpenPaste { word, at: at.end })
+            let at = self.marks_of[usize::from(beside)].len() + at.end;
+            Some(Do::OpenPaste { word, at })
         });
         let Some(it) = found else { return false };
         self.act_in(beside, it, window, cx);

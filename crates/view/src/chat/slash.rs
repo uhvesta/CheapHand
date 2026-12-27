@@ -6,6 +6,7 @@ use cheaphand_text::{first_line, image_word, match_files};
 use super::ask::Says;
 use super::beside::OF_A_SESSION;
 use super::earlier::Whole;
+use super::shell::shell_word;
 use super::travel::Trip;
 use super::{Ask, Chat, Effect, Leaving, Shows};
 use crate::commands::{DOCTOR, INIT, builtins, known, others, review, setting_of};
@@ -89,14 +90,17 @@ impl Chat {
         let from = before.rfind(char::is_whitespace).map_or(0, |i| {
             i + before[i..].chars().next().map_or(1, char::len_utf8)
         });
-        let word = before[from..].strip_prefix(sign)?;
+        let from = from.max(self.shell().map_or(0, |s| s.begins));
+        let word = before.get(from..)?.strip_prefix(sign)?;
         (!word.contains('"')).then_some((from, word))
     }
 
     /// The `/word` that the caret is at the end of, further on in a message. A skill can be named
     /// there, while a command does something only at the beginning.
     fn within(&self) -> Option<(usize, &str)> {
-        self.word_after('/').filter(|(from, _)| *from > 0)
+        let word = self.word_after('/').filter(|(from, _)| *from > 0);
+        // In a command it is a path.
+        word.filter(|_| self.shell().is_none())
     }
 
     /// Asks for what the folder has, since skills come and go while a session is open.
@@ -357,6 +361,9 @@ impl Chat {
             Pick::Command(line) | Pick::Line(line) => {
                 self.write(&format!("/{line}"));
                 self.submit(false);
+            }
+            Pick::File(path) if self.shell().is_some() => {
+                self.put_word('@', &shell_word(&path));
             }
             Pick::File(path) => self.put_word('@', &image_word(&path)),
             Pick::Skilled(name) => self.put_word('/', &format!("/{name}")),

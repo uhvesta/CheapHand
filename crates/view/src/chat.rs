@@ -18,6 +18,7 @@ mod places;
 mod pulls;
 pub(crate) mod questions;
 mod resume;
+mod shell;
 mod slash;
 pub(crate) mod trail;
 mod travel;
@@ -27,6 +28,7 @@ pub(crate) mod work;
 
 pub use app::app_link;
 pub use resume::since;
+pub use shell::Shell;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -1122,18 +1124,6 @@ impl Chat {
         &self.draft
     }
 
-    /// What Enter does with a message that is a command of the user's own.
-    pub fn runs_yourself(message: &str) -> Option<&'static str> {
-        let m = message.trim_start();
-        if m.starts_with("!!") {
-            Some("runs it as you, and the model doesn't see it")
-        } else if m.starts_with('!') {
-            Some("runs it as you, and shows it to the model")
-        } else {
-            None
-        }
-    }
-
     /// Puts a message into the message box.
     fn write(&mut self, message: &str) {
         self.draft = self.pastes.boxed(message);
@@ -1242,14 +1232,13 @@ impl Chat {
         if !queue && !now && self.answers_now() {
             return self.answer_written();
         }
-        if t.is_empty() {
+        if t.is_empty() || self.is_blank() {
             return;
         }
         if self.of_agent && self.not_here(&t) {
             return;
         }
-        let shell = t.starts_with('!');
-        let t = match shell {
+        let t = match t.starts_with('!') {
             true => self.pastes.plain(&t),
             false => self.pastes.whole(&t),
         };
@@ -1360,6 +1349,9 @@ impl Chat {
         if self.finds() {
             return self.emptied();
         }
+        if self.leave_shell() {
+            return;
+        }
         if self.unamend() || self.cancel_question() {
             return;
         }
@@ -1402,8 +1394,11 @@ impl Chat {
 
     /// Empties the message box. Up finds what was in it.
     fn put_away(&mut self) {
+        let blank = self.is_blank();
         let text = std::mem::take(&mut self.draft);
-        self.history.keep(&self.pastes.whole(&text));
+        if !blank {
+            self.history.keep(&self.pastes.whole(&text));
+        }
         self.emptied();
         self.menu = None;
         // It may have been about what is gone now.
@@ -1449,6 +1444,10 @@ impl Chat {
     pub fn next_mode(&mut self) {
         let mode = self.mode.next();
         self.set_mode(mode);
+        if self.shell().is_some() {
+            // Its name isn't there to tell.
+            self.flash(format!("The model's mode: {}", mode.name()));
+        }
     }
 
     /// Goes on to the next of the permission modes that still guard something. The others have to

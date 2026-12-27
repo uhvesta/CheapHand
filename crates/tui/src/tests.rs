@@ -20,6 +20,7 @@ use crate::theme::Theme;
 mod earlier;
 mod opened;
 mod pasted;
+mod shell;
 
 const S: &str = "s1";
 
@@ -1786,11 +1787,13 @@ fn the_message_box_has_the_color_of_the_mode() {
     // That everything runs comes before all else.
     let got = look(&mut t, AgentMode::Autopilot, Permissions::All);
     assert_eq!(got, (Color::Indexed(215), purple, "A".into()));
-    // A command of one's own runs unasked in every mode.
-    look(&mut t, AgentMode::Chat, Permissions::Ask);
+    // A command of one's own has a color of its own in every mode.
     t.write("!make");
-    assert_eq!(t.draw()[(0, 21)].fg, Color::Indexed(215));
-    assert!(t.rows()[23].contains("Enter runs it as you"));
+    let own = Color::Indexed(116);
+    let got = look(&mut t, AgentMode::Autopilot, Permissions::All);
+    assert_eq!(got, (own, own, "S".into()));
+    assert!(t.rows()[23].starts_with("  Shell · EVERYTHING RUNS"));
+    t.press(KeyCode::Esc);
     t.ctrl('u');
     look(&mut t, AgentMode::Autopilot, Permissions::All);
     // Without colors the words tell it, and nothing is drawn where the box would be shaded.

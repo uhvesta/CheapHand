@@ -27,7 +27,7 @@ const HELP: Keys = &[
             ("@", "names a file; a picture named that way is sent"),
             (
                 "!",
-                "runs a command that the model sees, and !! one that it doesn't",
+                "at the start runs a shell command that the model sees, and !! one that it doesn't; Esc goes back to messages",
             ),
             (
                 "Up, Ctrl-R",
@@ -243,6 +243,10 @@ impl Screen {
             return Act::Nothing;
         }
         match k.code {
+            KeyCode::Esc if self.leaves_shell() => {
+                self.chat.escape();
+                return Act::Nothing;
+            }
             // In vim's way it leaves the message first.
             KeyCode::Esc
                 if (self.editor.is_empty() || self.chat.setting("editor_mode") != "vim")
@@ -318,6 +322,13 @@ impl Screen {
         }
         self.edit(k, ctrl, alt);
         Act::Nothing
+    }
+
+    /// Whether Escape is for the shell mode, or for a list that is open in it. In vim's way it
+    /// leaves the text first.
+    fn leaves_shell(&self) -> bool {
+        let writes = self.chat.setting("editor_mode") == "vim" && !self.vim.normal;
+        self.chat.shell().is_some() && (!writes || self.editor.is_blank())
     }
 
     /// Whether a sign for a unit has no place at the caret, though it could be meant to send now.

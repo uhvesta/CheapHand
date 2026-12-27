@@ -104,7 +104,7 @@ impl Shell {
             What::Kind(_) => "Ask here",
             What::Agent(_) => "Message this sub-agent",
         };
-        let hint = b.chat.box_is_for().unwrap_or_else(|| hint.to_owned());
+        let hint = super::pasting::hint_of(&b.chat, hint);
         if self.words_are_for != hint {
             self.words_are_for.clone_from(&hint);
             self.words
@@ -448,7 +448,8 @@ impl Shell {
         };
         let card = self.paste_card(&b.chat, true, cx);
         let line = self.waiting(&b.chat, cx);
-        let empty = b.chat.draft().trim().is_empty();
+        let empty = b.chat.is_blank();
+        let shell = b.chat.shell();
         let stops = (b.chat.busy || b.chat.compacting) && empty && b.chat.questions.is_empty();
         let (picture, it) = if stops {
             ("stop", Do::Stop)
@@ -456,6 +457,14 @@ impl Shell {
             ("arrow-up", Do::Submit { queue: false })
         };
         let agent = matches!(b.what, What::Agent(_));
+        let mode = shell.map(|s| {
+            div()
+                .flex_none()
+                .px_2()
+                .text_size(px(12.))
+                .text_color(l.kind)
+                .child(format!("{}, Esc leaves", s.label()))
+        });
         let keys = agent.then(|| {
             div()
                 .pt(px(6.))
@@ -485,7 +494,7 @@ impl Shell {
                     .gap_2()
                     .rounded(px(12.))
                     .border_1()
-                    .border_color(l.line)
+                    .border_color(if shell.is_some() { l.kind } else { l.line })
                     .bg(if l.dark { l.raised } else { l.ground })
                     .shadow_sm()
                     .child(
@@ -526,6 +535,7 @@ impl Shell {
                     .items_center()
                     .when(!agent, |e| e.pt(px(4.)))
                     .children(keys)
+                    .children(mode)
                     .when(agent, |e| e.child(div().flex_1()))
                     .child(div().when(agent, |e| e.pt(px(6.))).child(how)),
             )

@@ -2932,6 +2932,7 @@ fn do_beside(t: &mut Talk, it: Do) {
             c.recall(back);
         }
         Do::Unqueue(which) => c.take_away(which),
+        Do::Escape if c.shell().is_some() => c.escape(),
         Do::Answer(at) => {
             c.answer(at);
         }

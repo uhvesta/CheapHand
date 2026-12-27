@@ -23,6 +23,7 @@ const FOR_KEYS: usize = 30;
 pub(crate) const ACCENT: Look = Look::of(Ink::Accent);
 pub(crate) const WARN: Look = Look::of(Ink::Warn);
 pub(crate) const PILOT: Look = Look::of(Ink::Pilot);
+pub(crate) const SHELL: Look = Look::of(Ink::Shell);
 
 /// `lines` two columns in.
 pub(crate) fn within(lines: Vec<Line>) -> impl Iterator<Item = Line> {
@@ -59,18 +60,11 @@ impl Screen {
         self.shows_keys || c.menu.as_ref().is_some_and(|m| m.typed) || c.opened_paste().is_some()
     }
 
-    /// A command of the user's own is being written.
-    fn runs_yourself(&self) -> bool {
-        self.editor.text().trim_start().starts_with('!')
-            && self.chat.questions.is_empty()
-            && !self.covers()
-            && !self.chat.of_agent
-    }
-
-    /// The color of how the session works, and first of all of that everything runs.
+    /// The color of how the session works, and first of all of that everything runs. A command of
+    /// the user's own has another.
     pub fn mode_look(&self) -> Look {
-        if self.runs_yourself() {
-            return WARN;
+        if self.chat.shell().is_some() {
+            return SHELL;
         }
         match (self.chat.permissions, self.chat.mode) {
             (Permissions::All, _) => WARN,
@@ -138,20 +132,32 @@ impl Screen {
         let c = &self.chat;
         let (state, urgent) = self.state(elsewhere);
         let mut left = Vec::new();
+        let shell = c.shell();
         if !urgent && !c.of_agent {
-            left.push(turns(mode_part(c.mode), c.next.mode.map(mode_part)));
-            let part = |p| runs_part(p, c.mode);
+            left.push(match shell {
+                Some(s) => (s.label().to_owned(), SHELL),
+                None => turns(mode_part(c.mode), c.next.mode.map(mode_part)),
+            });
+            let part = |p| match runs_part(p, c.mode) {
+                // The color of the mode, whose name isn't there.
+                (name, look) if shell.is_some() && look.ink != Ink::Warn => (name, QUIET),
+                part => part,
+            };
             left.push(turns(part(c.permissions), c.next.permissions.map(part)));
         }
         left.extend(state);
         // What goes on and which key stops it come first: it is news, and the facts are there again.
         let room = width.saturating_sub(MARGIN + 1);
-        let right = self.facts(room.saturating_sub(wide(&left) + 2));
+        let helps = self.helps();
+        // So does the way out of a mode.
+        let first = helps.first().filter(|_| shell.is_some() && !urgent);
+        let first = first.map_or(0, |(key, does)| width_of(key) + width_of(does) + 4);
+        let right = self.facts(room.saturating_sub(wide(&left) + first + 2));
         let mut l = apart(&left, &right, width);
         // The keys take what is left between the two.
         let free = room.saturating_sub(wide(&left) + wide(&right) + 2);
         let mut keys = Line::default();
-        for (key, does) in self.helps() {
+        for (key, does) in helps {
             let key = named(key, self.mac);
             if keys.width() + width_of(&key) + width_of(does) + 4 > free {
                 break;
@@ -174,13 +180,8 @@ impl Screen {
     fn helps(&self) -> &'static [(&'static str, &'static str)] {
         let c = &self.chat;
         let empty = self.editor.is_empty();
-        if self.runs_yourself() && self.editor.text().trim_start().starts_with("!!") {
-            &[("Enter", "runs it as you, and the model doesn't see it")]
-        } else if self.runs_yourself() {
-            &[
-                ("Enter", "runs it as you"),
-                ("!!", "keeps it from the model"),
-            ]
+        if c.shell().is_some() && !self.covers() {
+            &[("Esc", "leaves shell mode"), ("Enter", "runs it as you")]
         } else if c.menu.is_some() {
             &[("Tab", "completes"), ("Esc", "closes")]
         } else if self.covers() || self.vim.normal {
@@ -225,6 +226,8 @@ impl Screen {
     /// What goes on, and whether that has the line to itself.
     fn state(&self, elsewhere: bool) -> (Option<(String, Look)>, bool) {
         let c = &self.chat;
+        // There Escape leaves the mode first.
+        let shell = c.shell().is_some();
         let spin = || {
             const FRAMES: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
             FRAMES[(c.now / 120 % 10) as usize]
@@ -250,7 +253,7 @@ impl Screen {
             };
             let time = duration(took).replace(".0s", "s");
             let esc = match c.busy {
-                _ if c.of_agent => "",
+                _ if c.of_agent || shell => "",
                 _ if !self.hint.is_empty() => ", Ctrl-C stops",
                 _ => ", Esc stops",
             };
@@ -258,12 +261,12 @@ impl Screen {
             return (Some((text, ACCENT)), false);
         }
         if c.runs_own() {
-            let key = if self.hint.is_empty() {
-                "Esc"
-            } else {
-                "Ctrl-C"
+            let stops = match self.hint {
+                _ if shell => "",
+                "" => ", Esc stops it",
+                _ => ", Ctrl-C stops it",
             };
-            let text = format!("{} Your command runs, {key} stops it", spin());
+            let text = format!("{} Your command runs{stops}", spin());
             return (Some((text, ACCENT)), false);
         }
         // The turn is over, and they aren't.
@@ -473,7 +476,7 @@ fn keys(width: usize, mac: bool) -> Vec<Line> {
     const KEYS: [(&str, &str); 25] = [
         ("/", "commands"),
         ("@", "name a file"),
-        ("!", "run a command"),
+        ("!", "run a shell command"),
         ("Shift-Tab", "chat, plan, autopilot"),
         ("Ctrl-P", "what runs unasked"),
         ("Alt-P", "pick a model"),

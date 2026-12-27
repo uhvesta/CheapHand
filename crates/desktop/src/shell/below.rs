@@ -211,7 +211,7 @@ impl Shell {
 
     fn message_box(&self, c: &Chat, cx: &Context<Self>) -> impl IntoElement + use<> {
         let l = self.look;
-        let stops = (c.busy || c.compacting) && c.draft().is_empty() && c.questions.is_empty();
+        let stops = (c.busy || c.compacting) && c.is_blank() && c.questions.is_empty();
         let (picture, it, color) = if stops {
             ("stop", Do::Stop, l.text)
         } else {
@@ -219,7 +219,7 @@ impl Shell {
         };
         // What is ticked goes on with it too.
         let ticked = c.form().is_some_and(Form::has_answer);
-        let empty = c.draft().trim().is_empty() && !stops && !ticked;
+        let empty = c.is_blank() && !stops && !ticked;
         let u = c.usage;
         let near = u.near();
         let context = (u.limit > 0).then(|| {
@@ -233,10 +233,12 @@ impl Shell {
                 cx,
             )
         });
-        let (mode, mode_color) = match c.mode {
-            AgentMode::Chat => ("Chat", l.faint),
-            AgentMode::Plan => ("Plan", l.accent),
-            AgentMode::Autopilot => ("Autopilot", l.accent),
+        let shell = c.shell();
+        let (mode, mode_color) = match (shell, c.mode) {
+            (Some(s), _) => (s.label(), l.kind),
+            (_, AgentMode::Chat) => ("Chat", l.faint),
+            (_, AgentMode::Plan) => ("Plan", l.accent),
+            (_, AgentMode::Autopilot) => ("Autopilot", l.accent),
         };
         let goal = c.goal.as_ref().map(|g| {
             let text = if g.state == GoalState::Paused {
@@ -263,7 +265,7 @@ impl Shell {
             .group("box")
             .rounded(px(12.))
             .border_1()
-            .border_color(l.line)
+            .border_color(if shell.is_some() { l.kind } else { l.line })
             .bg(if l.dark { l.raised } else { l.ground })
             .shadow_sm()
             .on_mouse_down(
@@ -286,9 +288,12 @@ impl Shell {
                     .gap_1()
                     .child(self.how_it_runs(c, cx))
                     .child({
-                        let slash = Do::Slash("mode".into());
-                        self.pill("mode", mode.into(), mode_color, slash, cx)
-                            .reach(&l)
+                        // A click leaves the shell mode, or lists those of the agent.
+                        let it = match shell {
+                            Some(_) => Do::Escape,
+                            None => Do::Slash("mode".into()),
+                        };
+                        self.pill("mode", mode.into(), mode_color, it, cx).reach(&l)
                     })
                     .children(goal)
                     .child(div().flex_1())
@@ -1094,8 +1099,14 @@ fn state_of(c: &Chat, l: &Look) -> (String, Hsla, bool) {
     if !c.questions.is_empty() {
         return ("Waiting for you".to_owned(), l.warn, false);
     }
-    if let Some(does) = Chat::runs_yourself(c.draft()).filter(|_| !c.of_agent) {
-        return (format!("Enter {does}"), l.warn, false);
+    if let Some(shell) = c.shell() {
+        let sees = if shell.kept {
+            "the model doesn't see it"
+        } else {
+            "shows it to the model"
+        };
+        let text = format!("Enter runs it as you, and {sees}. Esc leaves shell mode");
+        return (text, l.kind, false);
     }
     if c.busy || c.compacting {
         let took = c.now.saturating_sub(c.since) / 1000 * 1000;

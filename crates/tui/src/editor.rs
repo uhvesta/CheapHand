@@ -2,6 +2,7 @@
 
 use std::ops::Range;
 
+use cheaphand_view::Shell;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::line::{Join, Line, PILL, TEXT, width_of};
@@ -15,6 +16,9 @@ const NEAR: usize = 200;
 #[derive(Debug, Default, Clone)]
 pub(crate) struct Editor {
     text: String,
+    /// A `!` or `!!` in front of the text is the mode of the box: it isn't shown, and the caret
+    /// stays behind it.
+    pub has_modes: bool,
     /// The byte before which typing goes.
     caret: usize,
     /// What Ctrl-K, Ctrl-U or Ctrl-W took away last.
@@ -37,6 +41,23 @@ impl Editor {
         self.text.is_empty()
     }
 
+    /// The byte where the text begins that shows.
+    fn begin(&self) -> usize {
+        let shell = Shell::of(&self.text).filter(|_| self.has_modes);
+        shell.map_or(0, |s| s.begins)
+    }
+
+    /// Whether nothing shows.
+    pub fn is_blank(&self) -> bool {
+        self.begin() == self.text.len()
+    }
+
+    /// Whether marks in front of the text are the mode of the box.
+    pub fn take_modes(&mut self, has: bool) {
+        self.has_modes = has;
+        self.caret = self.caret.max(self.begin());
+    }
+
     pub fn set(&mut self, text: &str) {
         self.remember();
         text.clone_into(&mut self.text);
@@ -57,14 +78,20 @@ impl Editor {
                 gone.clone_into(&mut self.cut);
             }
         }
-        (self.text, self.caret) = (text, caret);
+        self.hold(text, caret);
+    }
+
+    fn hold(&mut self, text: String, caret: usize) {
+        self.text = text;
+        self.caret = caret.max(self.begin());
     }
 
     /// Puts `text` in the place of a part.
     pub fn put_at(&mut self, at: Range<usize>, text: &str) {
         self.remember();
-        self.caret = at.start + text.len();
+        let caret = at.start + text.len();
         self.text.replace_range(at, text);
+        self.caret = caret.max(self.begin());
     }
 
     fn remember(&mut self) {
@@ -85,8 +112,7 @@ impl Editor {
         self.typing = false;
         while let Some((text, caret)) = self.undo.pop() {
             if text != self.text {
-                (self.text, self.caret) = (text, caret);
-                return;
+                return self.hold(text, caret);
             }
         }
     }
@@ -97,9 +123,11 @@ impl Editor {
         if !(letter && self.typing) {
             self.remember();
         }
-        self.typing = letter;
+        let begin = self.begin();
         self.text.insert_str(self.caret, s);
-        self.caret += s.len();
+        self.caret = (self.caret + s.len()).max(self.begin());
+        // The mode is taken back by itself.
+        self.typing = letter && self.begin() == begin;
     }
 
     fn remove(&mut self, from: usize, to: usize) -> String {
@@ -107,13 +135,26 @@ impl Editor {
             return String::new();
         }
         self.remember();
-        self.caret = from;
-        self.text.drain(from..to).collect()
+        let gone = self.text.drain(from..to).collect();
+        self.caret = from.max(self.begin());
+        gone
     }
 
     fn before(&self) -> usize {
-        let last = self.text[..self.caret].graphemes(true).next_back();
+        let last = self.text[self.begin()..self.caret]
+            .graphemes(true)
+            .next_back();
         self.caret - last.map_or(0, str::len)
+    }
+
+    /// At the begin of a command it takes a `!` away, and so leaves the mode.
+    fn leaves_mode(&mut self) -> bool {
+        let begin = self.begin();
+        let leaves = begin > 0 && self.caret == begin;
+        if leaves {
+            self.remove(begin - 1, begin);
+        }
+        leaves
     }
 
     fn after(&self) -> usize {
@@ -124,7 +165,8 @@ impl Editor {
     fn word_before(&self) -> usize {
         let head = &self.text[..self.caret];
         let head = head.trim_end_matches(|c: char| !c.is_alphanumeric());
-        head.trim_end_matches(char::is_alphanumeric).len()
+        let word = head.trim_end_matches(char::is_alphanumeric).len();
+        word.max(self.begin())
     }
 
     fn word_after(&self) -> usize {
@@ -134,7 +176,8 @@ impl Editor {
     }
 
     fn line_start(&self) -> usize {
-        self.text[..self.caret].rfind('\n').map_or(0, |i| i + 1)
+        let line = self.text[..self.caret].rfind('\n').map_or(0, |i| i + 1);
+        line.max(self.begin())
     }
 
     fn line_end(&self) -> usize {
@@ -143,7 +186,9 @@ impl Editor {
     }
 
     pub fn backspace(&mut self) {
-        self.remove(self.before(), self.caret);
+        if !self.leaves_mode() {
+            self.remove(self.before(), self.caret);
+        }
     }
 
     pub fn delete(&mut self) {
@@ -269,7 +314,8 @@ impl Editor {
                 _ => return None,
             }
         }
-        Some(all.get(at).map_or(self.text.len(), |(i, _)| *i))
+        let to = all.get(at).map_or(self.text.len(), |(i, _)| *i);
+        Some(to.max(self.begin()))
     }
 
     /// Keeps what is between the caret and `to`, and with `away` takes it out.
@@ -308,7 +354,8 @@ impl Editor {
         if away {
             // The last line goes with the line end before it.
             let last = to == self.text.len() && !self.text[from..to].ends_with('\n');
-            self.remove(if last { from.saturating_sub(1) } else { from }, to);
+            let end_before = from.saturating_sub(1).max(self.begin());
+            self.remove(if last { end_before } else { from }, to);
             self.home();
         }
         self.cut = lines;
@@ -340,7 +387,7 @@ impl Editor {
 
     /// An empty line in place of one that was taken out.
     pub fn open_line(&mut self) {
-        if self.text.is_empty() {
+        if self.is_blank() {
             return;
         }
         // At the end the line was the last one.
@@ -375,20 +422,26 @@ impl Editor {
 
     fn move_to(&mut self, at: usize) {
         self.typing = false;
-        self.caret = at;
+        self.caret = at.max(self.begin());
     }
 
     /// Takes away the word before the caret, up to the last blank as shells do.
     pub fn cut_word(&mut self) {
+        if self.leaves_mode() {
+            return;
+        }
         let head = self.text[..self.caret].trim_end();
         let from = head
             .char_indices()
             .rfind(|(_, c)| c.is_whitespace())
             .map_or(0, |(i, c)| i + c.len_utf8());
-        self.cut = self.remove(from, self.caret);
+        self.cut = self.remove(from.max(self.begin()), self.caret);
     }
 
     pub fn delete_word_left(&mut self) {
+        if self.leaves_mode() {
+            return;
+        }
         self.cut = self.remove(self.word_before(), self.caret);
     }
 
@@ -397,6 +450,9 @@ impl Editor {
     }
 
     pub fn cut_to_start(&mut self) {
+        if self.leaves_mode() {
+            return;
+        }
         self.cut = self.remove(self.line_start(), self.caret);
     }
 
@@ -443,9 +499,9 @@ impl Editor {
     fn rows(&self, width: usize) -> Vec<(usize, usize)> {
         let width = width.max(1);
         let mut out = Vec::new();
-        let mut from = 0;
+        let mut from = self.begin();
         let mut col = 0;
-        for line in self.text.split_inclusive('\n') {
+        for line in self.text[from..].split_inclusive('\n') {
             let ends = line.ends_with('\n');
             let said = line.strip_suffix('\n').unwrap_or(line);
             let said = said.strip_suffix('\r').filter(|_| ends).unwrap_or(said);
@@ -460,7 +516,7 @@ impl Editor {
                 col = 0;
             }
         }
-        if self.text.is_empty() || self.text.ends_with('\n') {
+        if self.is_blank() || self.text.ends_with('\n') {
             out.push((from, from));
         }
         // The caret needs a place after a row that is full.

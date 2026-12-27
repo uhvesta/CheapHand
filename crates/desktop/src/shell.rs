@@ -337,6 +337,8 @@ pub struct Shell {
     menu: Option<(String, bool)>,
     /// It belongs to the pane beside the conversation.
     menu_beside: bool,
+    /// The `!` or `!!` that the two message boxes don't show, because it is their mode.
+    marks_of: [String; 2],
     /// Which draft the message box was last filled with.
     filled: (u64, u64),
     /// What was put into a part of the message box last, and into the one beside.
@@ -506,12 +508,9 @@ impl Shell {
                     }
                 },
             ),
-            cx.subscribe_in(&words, window, |this, m, e: &InputEvent, window, cx| {
+            cx.subscribe_in(&words, window, |this, _, e: &InputEvent, window, cx| {
                 if matches!(e, InputEvent::Change) {
-                    let m = m.read(cx);
-                    let (text, caret) = (m.value().to_string(), m.cursor());
-                    this.send(Action::DoBeside(Do::Typed { text, caret }), window, cx);
-                    this.mind_pills(true, cx);
+                    this.box_changed(true, window, cx);
                 }
             }),
             cx.subscribe_in(&intent, window, |this, m, e: &InputEvent, window, cx| {
@@ -520,12 +519,9 @@ impl Shell {
                     this.send(Action::Intend { text, typed: true }, window, cx);
                 }
             }),
-            cx.subscribe_in(&message, window, |this, m, e: &InputEvent, window, cx| {
+            cx.subscribe_in(&message, window, |this, _, e: &InputEvent, window, cx| {
                 if matches!(e, InputEvent::Change) {
-                    let m = m.read(cx);
-                    let (text, caret) = (m.value().to_string(), m.cursor());
-                    this.act(Do::Typed { text, caret }, window, cx);
-                    this.mind_pills(false, cx);
+                    this.box_changed(false, window, cx);
                 }
             }),
             cx.subscribe_in(&seek, window, |this, s, e: &InputEvent, window, cx| {
@@ -607,6 +603,7 @@ impl Shell {
             focus: cx.focus_handle(),
             picker: cx.focus_handle(),
             box_is_for: MESSAGE.to_owned(),
+            marks_of: Default::default(),
             words_are_for: String::new(),
             list: UniformListScrollHandle::new(),
             offers: Default::default(),
@@ -907,7 +904,7 @@ impl Shell {
                 self.menu_beside = true;
             }
             self.mind_menu(d.picking().menu.as_ref(), window, cx);
-            let hint = c.box_is_for().unwrap_or_else(|| MESSAGE.to_owned());
+            let hint = pasting::hint_of(c, MESSAGE);
             if self.box_is_for != hint {
                 self.box_is_for.clone_from(&hint);
                 self.message

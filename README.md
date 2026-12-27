@@ -62,7 +62,7 @@ To update, pull, build again and run `cheaphand setup`. To remove it, run `cheap
 
 ## How it works on a task
 
-Shift-Tab or `/mode` switches between three ways of working. The last line of the window always says which it is, and in the terminal the line at the left of the message box has its color: blue for plan, purple for autopilot, and orange in all of them while everything runs without asking:
+Shift-Tab or `/mode` switches between three ways of working. The last line of the window always says which it is, and in the terminal the line at the left of the message box has its color: blue for plan, purple for autopilot, orange in all of them while everything runs without asking, and teal while you write a [command of your own](#shell):
 
 - **chat** does what you ask, and stops.
 - **plan** looks around and writes a plan, and asks about any command that may change something. When the plan is there, pick how it is carried out. With `plan_model`, another model plans.
@@ -109,7 +109,7 @@ What only reads is a short list: looking at files and folders (`cat`, `ls`, `hea
 | Tab, Left and Right in a question | Add words to the answer, such as what else to do; for how long it holds |
 | Tab, Space and Ctrl-D where the agent asks you something | The next question, with Shift-Tab back; tick an answer; decline. Escape cancels |
 | Left, Right and Tab in `/model` | How hard the model thinks, and how much context it gets |
-| `!make`, `!!make` | Run a command yourself, and show it to the model or not |
+| `!` | [Run a shell command yourself](#shell), and show it to the model; a second `!` keeps it from the model |
 | Shift-Tab, Ctrl-P | Switch between chat, plan and autopilot; switch what runs without asking |
 | Enter while the model works | The message waits over the box for the next step, and another one joins it. Up takes it back to edit. [Commands and another model wait too](docs/commands.md#while-it-works) |
 | Alt-M, Ctrl-Enter or Ctrl-X Ctrl-S | Send what is typed and what waits right now, without waiting for the turn. Alt is Option on a Mac |
@@ -139,6 +139,8 @@ What the model did takes one line: `Read src/cart.rs`, `Edited src/cart.rs +1 âˆ
 `/detach` leaves while the model goes on, and `cheaphand -c` comes back to it.
 
 A key or a click answers a question only once it has been there for a moment, so one that was meant for something else approves nothing.
+
+<a id="shell"></a>**Shell mode.** `!` at the start of the message box, typed or pasted, turns it into one for a shell command that runs as you, without asking. The `!` goes away, and the last line says Shell in place of the mode. The model sees the command and its output with your next message. Another `!` keeps them from it, and the line says so. Esc goes back to messages and leaves what you wrote in the box, and so does Backspace at the start. Up brings a command back with its mode, and `!make` can be pasted or written in your editor as it is. `@` completes a file here too, as a plain path. The desktop app does the same.
 
 <a id="long-pastes"></a>**Long pastes** are one pill in the message box, in the terminal and in the desktop app. The caret steps over it, Backspace takes all of it, and undo brings it back. The setting `paste_pill` says from how many lines on, 10 unless you change it; a hundred characters count as a line, and `0` never makes one. The model gets the text in place, in a block that nothing in the text can end. One of more than 40,000 characters goes into a file of the session's folder instead, which only you can open, and the model gets its first 40 lines, how long it is and the path, and reads there what it needs without asking. A copy of the message, `/find` and `/export` have all of it.
 
