@@ -24,7 +24,7 @@ jobs:
           app=/Applications/cheaphand.app
           mkdir -p $app/Contents/MacOS $app/Contents/Resources
           cp -f target/debug/cheaphand target/debug/cheaphand-desktop $app/Contents/MacOS/
-          chmod -R u+w $app bin
+          chmod -R u+w $app bin; sudo mkdir -p /usr/local/bin; sudo cp bin/cheaphand /usr/local/bin/
           sed "s/VERSION/0.0.1/g" crates/desktop/bundle/Info.plist > $app/Contents/Info.plist
           cp crates/desktop/bundle/icon.icns $app/Contents/Resources/
           codesign --force --deep -s - $app
