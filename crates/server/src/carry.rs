@@ -30,7 +30,11 @@ pub(crate) struct Moving {
     parcel: String,
     /// It is being packed, however long that takes.
     busy: bool,
+    /// Who asked for that with which call.
     peer: u64,
+    call: Value,
+    /// The parcel of one that was stopped too late, which may be taken for this one.
+    spare: String,
     at: Instant,
 }
 
@@ -97,7 +101,9 @@ impl Hub {
 
     fn free(&mut self, parcel: &str, session: &str) {
         let is = |ids: &[String]| ids.first().is_some_and(|i| i == session);
-        self.moving.retain(|m| m.parcel != parcel && !is(&m.ids));
+        // Those that are still packed have no parcel.
+        let other = |m: &Moving| parcel.is_empty() || m.parcel != parcel;
+        self.moving.retain(|m| other(m) && !is(&m.ids));
         let (gone, stay) = std::mem::take(&mut self.packing)
             .into_iter()
             .partition::<Vec<_>, _>(|p| is(&p.ids));
@@ -135,6 +141,7 @@ impl Hub {
                     .ok()
                     .map(|v| v["id"].as_str().unwrap_or_default());
                 let _ = notes.send(Note::Packed {
+                    asked: (peer, id.clone()),
                     ids: ids.clone(),
                     parcel: parcel.map(str::to_owned),
                 });
@@ -147,20 +154,31 @@ impl Hub {
         });
     }
 
-    pub(crate) fn packed(&mut self, ids: &[String], parcel: Option<String>) {
-        match parcel {
-            Some(p) => {
-                let mut all = self.moving.iter_mut().filter(|m| m.ids == ids && m.busy);
-                let Some(m) = all.next() else {
-                    // It was stopped meanwhile.
-                    let home = self.s.home.clone();
-                    tokio::task::spawn_blocking(move || drop_move(&home, &p));
-                    return;
-                };
+    /// Who `asked` with which call has these sessions in a parcel now, or in none.
+    pub(crate) fn packed(&mut self, asked: &(u64, Value), ids: &[String], parcel: Option<String>) {
+        let is = |m: &Moving| m.peer == asked.0 && m.call == asked.1;
+        let at = self.moving.iter().position(|m| m.busy && is(m));
+        let mut gone = Vec::new();
+        match (at, parcel) {
+            (Some(at), Some(p)) => {
+                let m = &mut self.moving[at];
+                gone.push(std::mem::take(&mut m.spare));
                 (m.busy, m.at, m.parcel) = (false, Instant::now(), p);
             }
-            None => self.moving.retain(|m| m.ids != ids),
+            (Some(at), None) => gone.push(self.moving.remove(at).spare),
+            // It was stopped meanwhile, and another one of the same sessions may just find it.
+            (None, Some(p)) => {
+                let next = { self.moving.iter_mut() }.find(|m| m.busy && m.ids == ids);
+                gone.push(match next {
+                    Some(m) => std::mem::replace(&mut m.spare, p),
+                    None => p,
+                });
+            }
+            (None, None) => {}
         }
+        gone.retain(|p| !p.is_empty() && self.moving.iter().all(|m| m.parcel != *p));
+        let home = self.s.home.clone();
+        tokio::task::spawn_blocking(move || gone.iter().for_each(|p| drop_move(&home, p)));
     }
 
     pub(crate) fn in_move(
@@ -375,6 +393,8 @@ impl Hub {
             parcel: String::new(),
             busy: true,
             peer,
+            call: id.clone(),
+            spare: String::new(),
             at: Instant::now(),
         });
         let (home, env) = (self.s.home.clone(), self.env.clone());

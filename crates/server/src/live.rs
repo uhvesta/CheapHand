@@ -3,11 +3,13 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, Instant};
 
-use cheaphand_core::{Bounds, Env, Pressed, Word, now_ms};
+use cheaphand_core::{Bounds, Env, Word, now_ms};
 use cheaphand_protocol::{Command, Event, Happened, Permissions};
+use serde_json::Value;
 use tokio::sync::mpsc::{self, error::SendError};
 
 use crate::handed::Handed;
+use crate::pages::{Book, Piece, Wants, alone, begins, pieces, size};
 
 /// How much of a running command's output is kept.
 const MOST_OUTPUT: usize = 256 << 10;
@@ -40,8 +42,23 @@ pub(crate) struct Live {
     pub commands: Option<mpsc::UnboundedSender<Command>>,
     /// What happened, the latest in `log` and all before that pressed, and how many that were.
     log: Vec<Happened>,
-    past: Vec<Pressed>,
+    past: Vec<Piece>,
     passed: usize,
+    /// The calls that aren't over, and which thing of all that was said each is.
+    running: BTreeMap<String, usize>,
+    /// Those of them that nobody waits for, so that they outlast their turn.
+    apart: Vec<String>,
+    /// While the session is being opened: the end of what was said in it, as far as its file tells,
+    /// and the clients that have that and wait for the rest.
+    glance: Option<Vec<Happened>>,
+    pub wait: Vec<u64>,
+    /// Requests for what comes before the glance: the client, the request, before which thing, and how
+    /// much of it.
+    pub asks: Vec<(u64, Value, usize, usize)>,
+    /// What was told when it was ready, as it is by now.
+    ready: Option<Happened>,
+    /// With which thing of all that was said the glance ends.
+    glance_at: usize,
     /// What ran in it without asking when it began.
     begun: Option<Permissions>,
     /// The last word on what holds until it changes.
@@ -139,24 +156,33 @@ fn momentary(e: &Event) -> bool {
     )
 }
 
+/// Things are counted back from here while it isn't known how many there are.
+const UNKNOWN: usize = 1 << 32;
+
 /// How much is kept as it is, in bytes.
 const MUCH: usize = 64 * 1024;
 
-fn happened(p: &Pressed) -> Vec<Happened> {
-    p.text().lines().filter_map(Happened::from_json).collect()
-}
+/// What the call of a sub-agent that nobody waits for answers with.
+const APART: &str = "at work as ";
 
-/// About how much memory it takes.
-fn size(h: &Happened) -> usize {
-    let text = match &h.event {
-        Event::ToolEnd { output: t, .. }
-        | Event::ToolStart { args: t, .. }
-        | Event::Answer { text: t }
-        | Event::Thinking { text: t }
-        | Event::User { text: t } => t.len(),
-        _ => 0,
-    };
-    text + size_of::<Happened>()
+/// What comes after `glance` in what was said, where it begins, and how many things begin before it.
+/// `None` where it isn't the end of that.
+fn lacking(all: &[Happened], glance: &[Happened]) -> Option<(Vec<Happened>, usize, usize)> {
+    let first = glance.first()?;
+    let count = |all: &[Happened]| all.iter().filter(|h| begins(h)).count();
+    // Only little can have come after it.
+    let near = count(all).saturating_sub(count(glance) + 8);
+    let mut before = 0;
+    for (i, h) in all.iter().enumerate() {
+        if before >= near && h == first {
+            let rest = alone(all[i..].to_vec());
+            if rest.starts_with(glance) {
+                return Some((rest[glance.len()..].to_vec(), i, before));
+            }
+        }
+        before += usize::from(begins(h));
+    }
+    None
 }
 
 impl Live {
@@ -185,6 +211,13 @@ impl Live {
             log: Vec::new(),
             past: Vec::new(),
             passed: 0,
+            running: BTreeMap::new(),
+            apart: Vec::new(),
+            glance: None,
+            wait: Vec::new(),
+            asks: Vec::new(),
+            glance_at: 0,
+            ready: None,
             begun: None,
             state: BTreeMap::new(),
             busy: false,
@@ -338,11 +371,16 @@ impl Live {
 
     /// What a client that joins has to hear.
     pub fn replay(&self) -> impl Iterator<Item = Happened> {
-        self.log().into_iter().chain(self.state.values().cloned())
+        self.log().into_iter().chain(self.states().cloned())
+    }
+
+    /// What holds until it changes.
+    pub fn states(&self) -> impl Iterator<Item = &Happened> {
+        self.state.values()
     }
 
     pub fn log(&self) -> Vec<Happened> {
-        let past = self.past.iter().flat_map(happened);
+        let past = self.past.iter().flat_map(Piece::open);
         past.chain(self.log.iter().cloned()).collect()
     }
 
@@ -356,11 +394,10 @@ impl Live {
         if self.busy || !self.is_much() || self.written != Some(self.passed + self.log.len()) {
             return;
         }
-        let line = |h: &Happened| h.to_json() + "\n";
-        let Some(p) = Pressed::of(&self.log.iter().map(line).collect::<String>()) else {
+        let Some(all) = pieces(&self.log) else {
             return;
         };
-        self.past.push(p);
+        self.past.extend(all);
         self.passed += self.log.len();
         self.log = Vec::new();
     }
@@ -440,6 +477,10 @@ impl Live {
             }
             Event::Idle { aborted } if main => {
                 self.busy = false;
+                // Nobody may tell of the end of a call that was stopped.
+                let (own, apart) = (&self.own, &self.apart);
+                self.running
+                    .retain(|id, _| own.contains(id) || apart.contains(id));
                 // What came during a turn that was stopped is held there, and begins none.
                 self.coming &= !(*aborted && self.has_waiting());
             }
@@ -454,12 +495,34 @@ impl Live {
             // What came before was only shown again.
             Event::Ready { permissions, .. } if main => {
                 (self.began, self.begun) = (None, Some(*permissions));
+                self.ready = Some(h.clone());
+            }
+            Event::ModelChanged {
+                id: now, effort: e, ..
+            } if main => {
+                if let Some(Event::Ready { model, effort, .. }) =
+                    self.ready.as_mut().map(|h| &mut h.event)
+                {
+                    (*model, *effort) = (now.clone(), e.clone());
+                }
             }
             Event::Error { .. } if main => (self.wrong, self.coming) = (true, false),
             Event::Tasks { list } if main => self.tasks = !list.is_empty(),
             Event::ToolStart { id, tool, .. } if tool == "!" => self.own.push(id.clone()),
-            Event::ToolEnd { id, .. } => self.own.retain(|o| o != id),
+            Event::ToolEnd { id, output, .. } => {
+                self.own.retain(|o| o != id);
+                // Nobody waits for a sub-agent that answers with this, and it goes on.
+                if main && output.starts_with(APART) {
+                    self.apart.push(id.clone());
+                } else if main {
+                    self.running.remove(id);
+                }
+            }
             _ => {}
+        }
+        if let (Event::Idle { .. }, Some(call)) = (&h.event, &h.agent) {
+            self.running.remove(call);
+            self.apart.retain(|a| a != call);
         }
         if momentary(&h.event) {
             return;
@@ -471,7 +534,7 @@ impl Live {
             if !self.log.iter().any(is)
                 && let Some(p) = self.past.pop()
             {
-                let all = happened(&p);
+                let all = p.open();
                 self.passed -= all.len();
                 self.log.splice(..0, all);
             }
@@ -551,6 +614,130 @@ impl Live {
             return;
         }
         self.log.push(h.clone());
+        if let Event::ToolStart { id, .. } = &h.event
+            && main
+        {
+            let at = self.book().len();
+            self.running.insert(id.clone(), at);
+        }
+    }
+
+    /// Everything that was said, to be read page by page.
+    pub fn book(&self) -> Book<'_> {
+        Book {
+            past: &self.past,
+            log: &self.log,
+        }
+    }
+
+    /// The last of what was said, with all that isn't over, and how much there is before it.
+    pub fn last(&self, wants: Wants) -> (Vec<Happened>, usize) {
+        if let Some(log) = &self.glance {
+            let book = Book { past: &[], log };
+            let all = book.len();
+            let (page, from) = book.page(all, usize::MAX, wants);
+            return (page, UNKNOWN - (all - from));
+        }
+        let book = self.book();
+        let running = self.running.values().min().copied();
+        let (mut page, from) = book.page(book.len(), running.unwrap_or(usize::MAX), wants);
+        // What stands further up and still holds is told before the first that isn't over.
+        let runs = |h: &Happened| match &h.event {
+            Event::ToolStart { id, .. } => h.agent.is_none() && self.running.contains_key(id),
+            _ => false,
+        };
+        let at = page.iter().position(runs).unwrap_or(page.len());
+        let says = |page: &[Happened], f: fn(&Event) -> bool| {
+            page.iter().any(|h| h.agent.is_none() && f(&h.event))
+        };
+        let mut holds = Vec::new();
+        if !says(&page, |e| matches!(e, Event::Ready { .. })) {
+            holds.extend(self.ready.clone());
+        }
+        if self.busy && !says(&page, |e| matches!(e, Event::Busy)) {
+            holds.push(Event::Busy.into());
+        }
+        if self.compacting && !says(&page, |e| matches!(e, Event::Compacting)) {
+            holds.push(Event::Compacting.into());
+        }
+        page.splice(at..at, holds);
+        (page, from)
+    }
+
+    /// The page before the `end`th thing. Nothing while nobody knows yet what is there.
+    pub fn earlier(&self, end: usize, wants: Wants) -> Option<(Vec<Happened>, usize)> {
+        // One that is counted from the end of the glance.
+        let back = end
+            .checked_sub(UNKNOWN / 2)
+            .map(|_| UNKNOWN.saturating_sub(end));
+        match (back, &self.glance) {
+            (Some(back), Some(log)) => {
+                let book = Book { past: &[], log };
+                let all = book.len();
+                let end = all.checked_sub(back).filter(|n| *n > 0)?;
+                let (page, from) = book.page(end, usize::MAX, wants);
+                Some((page, UNKNOWN - (all - from)))
+            }
+            (Some(back), None) => {
+                let end = self.glance_at.saturating_sub(back);
+                Some(self.book().page(end, usize::MAX, wants))
+            }
+            (None, _) => Some(self.book().page(end, usize::MAX, wants)),
+        }
+    }
+
+    /// What there is of it now is only the end, until all of it comes.
+    pub fn is_opening(&mut self, glance: Vec<Event>) {
+        let all = glance.into_iter().map(Happened::from).collect();
+        self.glance = Some(alone(all));
+    }
+
+    /// Whether what was said before the session was opened isn't there yet, but for a glance at it.
+    pub const fn has_glance(&self) -> bool {
+        self.glance.is_some()
+    }
+
+    /// What happened since the session began to open, which isn't of the past.
+    pub fn since(&self) -> &[Happened] {
+        &self.log
+    }
+
+    /// All that was said before the session was opened. Answers with what of it those lack who had a
+    /// glance at the end. Where there was none, or it showed something else, that is the end of it, as
+    /// much as `wants` says, and how much there is before that.
+    pub fn past_came(
+        &mut self,
+        events: Vec<Event>,
+        wants: Wants,
+    ) -> (Vec<Happened>, Option<usize>) {
+        let glance = self.glance.take().unwrap_or_default();
+        let shown = Book {
+            past: &[],
+            log: &glance,
+        };
+        let shown = shown.len();
+        let all: Vec<_> = events.into_iter().map(Happened::from).collect();
+        let lacks = lacking(&all, &glance);
+        // What happened meanwhile, such as a note on the model, comes after it, and is known.
+        let since = std::mem::replace(&mut self.log, all);
+        let out = match lacks {
+            Some((rest, at, before)) => {
+                // What stands before the first thing of all counts as one more.
+                let some = at > 0 && !self.log.first().is_none_or(begins);
+                self.glance_at = usize::from(some) + before + shown;
+                (rest, None)
+            }
+            None => {
+                let (end, before) = self.last(wants);
+                (end, Some(before))
+            }
+        };
+        if !since.is_empty() {
+            self.log.extend(since);
+            // Its file has these at its begin, if it has them.
+            self.written = None;
+        }
+        out
     }
 }
 
@@ -639,7 +826,7 @@ mod tests {
             Event::User { text } => Some(text.clone()),
             _ => None,
         };
-        let past = happened(l.past.last().unwrap());
+        let past = l.past.last().unwrap().open();
         let text = past.iter().rev().find_map(user);
         let last = Event::User {
             text: text.clone().unwrap(),
@@ -672,6 +859,71 @@ mod tests {
         }
         l.remember(&Event::Idle { aborted: false }.into());
         assert!(l.is_through());
+    }
+
+    /// A note on the model comes while the session is being opened.
+    #[test]
+    fn what_happens_meanwhile_is_no_part_of_the_past() {
+        let user = |i: usize| Event::User {
+            text: format!("go {i}"),
+        };
+        let all: Vec<_> = (0..3).map(user).collect();
+        let note = Event::Note {
+            text: "Careful.".into(),
+        };
+        let told = |l: &Live, end: usize| {
+            let (page, before) = l.earlier(end, Wants::default()).unwrap();
+            (
+                page.into_iter().map(|h| h.event).collect::<Vec<_>>(),
+                before,
+            )
+        };
+        // All of it could be seen at a glance.
+        let mut l = live([]);
+        l.is_opening(all.clone());
+        l.remember(&note.clone().into());
+        l.unwritten();
+        let (seen, before) = l.last(Wants::default());
+        assert_eq!((seen.len(), l.since().len()), (3, 1));
+        assert_eq!(l.past_came(all.clone(), Wants::default()), (vec![], None));
+        assert_eq!(told(&l, before), (vec![], 0));
+        let whole: Vec<_> = [all.clone(), vec![note.clone()]].concat();
+        let whole: Vec<_> = whole.into_iter().map(Happened::from).collect();
+        assert_eq!(l.log(), whole);
+        let (new, lines) = l.unwritten();
+        assert_eq!((new, lines), (true, &whole[..]));
+        // Nothing could, and who saw the note doesn't get it again.
+        let mut l = live([]);
+        l.is_opening(Vec::new());
+        l.remember(&note.into());
+        let (end, before) = l.past_came(all, Wants::default());
+        assert_eq!((&end[..], before), (&whole[..3], Some(0)));
+        assert_eq!(l.log(), whole);
+    }
+
+    #[test]
+    fn a_call_that_was_stopped_runs_no_more() {
+        let start = |id: &str, tool: &str| Event::ToolStart {
+            id: id.into(),
+            tool: tool.into(),
+            args: String::new(),
+        };
+        let apart = Event::ToolEnd {
+            id: "agent".into(),
+            ok: true,
+            output: format!("{APART}x"),
+            ms: 1,
+        };
+        let l = live([
+            Event::Busy,
+            start("agent", "agent"),
+            apart,
+            start("own", "!"),
+            start("call", "bash"),
+            Event::Idle { aborted: true },
+        ]);
+        let runs: Vec<_> = l.running.keys().map(String::as_str).collect();
+        assert_eq!(runs, ["agent", "own"]);
     }
 
     #[test]

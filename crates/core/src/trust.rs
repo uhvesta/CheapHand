@@ -80,6 +80,10 @@ impl Powers {
                 if known.as_ref().is_none_or(|k| k.contains(&s)) {
                     all.gather(root, &s, &root.join(&s));
                 }
+                // Past the most of them each still goes by its name.
+                if let Some((_, sum)) = all.rest.take() {
+                    all.list.push((s, hex(&sum.finalize())));
+                }
             }
         }
         all
@@ -546,6 +550,14 @@ mod tests {
         g.trust("p");
         g.put("p/.cheaphand/plugins/x/m/9999", "new");
         assert_eq!(g.look("p").changed, [".cheaphand/plugins (the rest)"]);
+        // Nor a script that a hook runs, which comes after all of them.
+        let hook = r#"{"hooks": {"preToolUse": [{"bash": "./lint.sh"}]}}"#;
+        g.put("p/.github/hooks/a.json", hook);
+        g.put("p/lint.sh", "1");
+        g.trust("p");
+        assert!(g.look("p").changed.is_empty());
+        g.put("p/lint.sh", "2");
+        assert_eq!(g.look("p").changed, ["lint.sh"]);
     }
 
     /// Who may write above a trusted folder, as in `/tmp`, says nothing about what is loaded in it.

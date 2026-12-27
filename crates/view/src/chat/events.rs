@@ -8,6 +8,7 @@ use cheaphand_protocol::{
 };
 use cheaphand_text::{count, first_line, plural};
 
+use super::earlier::Whole;
 use super::form::Form;
 use super::questions::{Asked, Subject};
 use super::{Ask, Chat, Goal, NoticeKind, Shows, Usage};
@@ -68,6 +69,8 @@ impl Chat {
     /// Tells of a pill that was made just now below what went into it: all but the first `past`
     /// messages with what belongs to them, and the last `rest`. That stays to be read.
     fn put_aside(&mut self, pill: Pill, sum: Summed, used: Tally, past: usize, rest: usize) {
+        // What only stood in for the past isn't counted.
+        self.past_comes();
         // Each begins with what was put aside before it.
         let begins = |n: usize| {
             let before = self.entries[..n].iter().rev();
@@ -94,6 +97,9 @@ impl Chat {
         };
         let to = to.max(from);
         let id: Arc<str> = pill.id.as_str().into();
+        if past == 0 {
+            self.earlier_goes(id.clone());
+        }
         for e in &mut self.entries[from..to] {
             e.live = false;
             e.aside.get_or_insert_with(|| id.clone());
@@ -104,6 +110,26 @@ impl Chat {
         self.add_sum(sum, used);
         let made: Vec<_> = self.entries.drain(end..).collect();
         self.entries.splice(to..to, made);
+    }
+
+    /// How many of the entries here are counted for where a pill stands.
+    fn messages(&self) -> usize {
+        self.entries.iter().filter(|e| e.counts()).count()
+    }
+
+    /// Puts it aside once all is here, though more may have been said since `key` was the last one.
+    pub(super) fn put_aside_then(&mut self, mut e: Event, key: u64) {
+        if let Event::Pill {
+            place: Some((_, rest)),
+            ..
+        } = &mut e
+        {
+            // A pill that came later waits as well, and one before it is counted already.
+            let pill = |e: &Entry| matches!(e.body, Body::Compacted(_));
+            let since = |e: &&Entry| e.key > key && e.counts() && !pill(e);
+            *rest += self.entries.iter().filter(since).count();
+        }
+        self.did(e);
     }
 
     /// The line that stands for what was said, until the user wants to read that.
@@ -140,9 +166,13 @@ impl Chat {
     }
 
     /// What a pill held is the conversation again.
-    fn pill_gone(&mut self, id: &str) {
+    pub(super) fn pill_gone(&mut self, id: &str) {
         let of = |e: &Entry| matches!(&e.body, Body::Compacted(s) if s.id == id);
         self.entries.retain(|e| !of(e));
+        if self.waits_no_more(id) {
+            return;
+        }
+        self.earlier_is_back(id);
         let held = |e: &&mut Entry| e.aside.as_deref() == Some(id);
         self.entries
             .iter_mut()
@@ -255,7 +285,7 @@ impl Chat {
     }
 
     /// Something a sub-agent did, kept under the call that started it.
-    fn agent_did(&mut self, id: &str, e: Event) {
+    pub(super) fn agent_did(&mut self, id: &str, e: Event) {
         match e {
             Event::ToolStart {
                 id: call,
@@ -483,7 +513,18 @@ impl Chat {
         }
     }
 
-    fn did(&mut self, e: Event) {
+    pub(super) fn did(&mut self, e: Event) {
+        // What it stands for may be further up than what is here.
+        if let Event::Pill {
+            place: Some((past, rest)),
+            ..
+        } = e
+            && self.is_part()
+            && (past > 0 || rest > self.messages() || self.pill_waits())
+        {
+            self.compacting = false;
+            return self.once_whole(Whole::Aside(Box::new(e), self.keys));
+        }
         match e {
             // For those who look on beside the conversation.
             Event::Writing { .. }
@@ -510,7 +551,9 @@ impl Chat {
                 }
                 self.is_ready();
             }
-            Event::Sessions | Event::Settings | Event::Intents => {}
+            Event::Earlier { before } => self.earlier_is(before),
+            // Only the server gets this.
+            Event::Past { .. } | Event::Sessions | Event::Settings | Event::Intents => {}
             // It shows as a sub-agent.
             Event::Child {
                 call,
@@ -551,7 +594,9 @@ impl Chat {
                         if n == 1 { "" } else { "s" }
                     );
                     let text = notes_text(&self.cwd, comments.trim());
-                    self.noted_in = self.add(Body::Summary { head, text }).key;
+                    let e = self.add(Body::Summary { head, text });
+                    e.said = true;
+                    self.noted_in = e.key;
                 } else {
                     self.add(Body::User(text));
                 }
@@ -943,6 +988,7 @@ impl Chat {
             Event::Stopped => {
                 self.written();
                 self.ended = true;
+                self.earlier_stays_away();
                 self.busy = false;
                 self.nothing_works();
                 let began = std::mem::take(&mut self.ready);
@@ -984,7 +1030,7 @@ impl Chat {
     }
 
     /// Ends the calls of which nobody tells any more.
-    fn cut_calls(&mut self, which: impl Fn(&Call) -> bool) {
+    pub(super) fn cut_calls(&mut self, which: impl Fn(&Call) -> bool) {
         for e in &mut self.entries {
             let running = |c: &&mut Call| c.state == CallState::Running && which(c);
             if let Some(c) = e.call_mut().filter(running) {

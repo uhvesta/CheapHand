@@ -102,9 +102,9 @@ impl Core {
             // It is open again with another profile, and only the runtime has to hear of it all.
             return self.opened_again(now, fx);
         }
-        self.show_own("", fx);
-        self.show_cost("", fx);
-        self.show_due("", fx);
+        let mut walk = std::mem::take(&mut self.walk);
+        self.tell_rest(&mut walk, fx);
+        fx.past = self.resuming.then_some(fx.events.len());
         if let Some(p) = &self.unsent {
             let text = self.picked_up(&super::said(p));
             fx.events.push(Event::User { text });
@@ -394,7 +394,7 @@ impl Core {
                     code: String::new(),
                 }),
             },
-            Ask::Stopped(times) => self.is_stopped(r, times, now, fx),
+            Ask::Stopped(turn, times) => self.is_stopped(r, (turn, times), now, fx),
             // What comes of these is told by events.
             Ask::Send => self.was_sent(fx),
             Ask::Compact | Ask::SwapAbort | Ask::SwapCompact | Ask::SwapGo | Ask::Other => {}
@@ -501,7 +501,7 @@ impl Core {
             | Ask::LoginBegin
             | Ask::Aside { .. }
             | Ask::McpLogin { .. } => fx.error(friendly(why)),
-            Ask::Stopped(_) | Ask::GiveUp | Ask::Other => {}
+            Ask::Stopped(..) | Ask::GiveUp | Ask::Other => {}
         }
     }
 }

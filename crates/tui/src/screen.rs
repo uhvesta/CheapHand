@@ -21,6 +21,8 @@ use crate::vim::Vim;
 
 /// Most rows of the message box.
 const INPUT_ROWS: usize = 8;
+/// How many windows full of what was said are there before the user comes to them.
+const AHEAD: usize = 8;
 
 pub(crate) struct Screen {
     pub chat: Chat,
@@ -78,6 +80,8 @@ pub(crate) struct Screen {
     asked: String,
     /// The last time everything was laid out for another width than before.
     reflowed: bool,
+    /// It goes to the begin of the session, as that comes.
+    begins: bool,
 }
 
 /// Where the message box is: its first row on screen, the first of its rows in view, how wide it is
@@ -153,6 +157,7 @@ impl Screen {
             mac: on_a_mac(),
             asked: String::new(),
             reflowed: false,
+            begins: false,
         }
     }
 
@@ -293,10 +298,45 @@ impl Screen {
         out
     }
 
-    /// Whether what was said before a summary came in place of its line since the last time.
+    /// Whether what was said before came since the last time, in place of the line of a summary or in
+    /// front of all that was here.
     fn earlier_came(&self) -> bool {
-        let there = |key| self.chat.entries.iter().any(|e| e.key == key);
-        self.drawn.iter().any(|d| d.aside && !there(d.key))
+        let entries = &self.chat.entries;
+        let there = |key| entries.iter().any(|e| e.key == key);
+        let ends = self.drawn.last().zip(entries.last());
+        ends.is_some_and(|(d, e)| d.key == e.key) && entries.len() > self.drawn.len()
+            || self.drawn.iter().any(|d| d.aside && !there(d.key))
+    }
+
+    /// Has what is laid out stand with its entries again. What was said before comes in front of them,
+    /// or in the middle, and what is there stays as it is.
+    fn line_up(&mut self) {
+        let entries = &self.chat.entries;
+        let (had, now) = (self.drawn.len(), entries.len());
+        if had < now {
+            let same = |(d, e): &(&Drawn, &Entry)| d.key == e.key;
+            let front = self.drawn.iter().zip(entries).take_while(same).count();
+            let back = self.drawn[front..].iter().rev();
+            let back = back.zip(entries[front..].iter().rev());
+            // One that is on another's line has no key, and is as good as any.
+            let hidden = |d: &Drawn| d.key == 0;
+            let back = back.take_while(|(d, e)| d.key == e.key || hidden(d));
+            let back = back.count();
+            let new = (front + back..now).map(|_| Drawn::default());
+            self.drawn.splice(front..had - back, new);
+            if let Some(i) = self.cursor.as_mut().filter(|i| **i >= front) {
+                *i += now - had;
+            }
+        }
+        self.drawn.truncate(now);
+        self.drawn.resize_with(now, Drawn::default);
+    }
+
+    /// Goes to the begin of the session, whether or not that is here yet.
+    pub fn go_to_begin(&mut self) {
+        self.up = self.total;
+        self.chat.go_to_begin();
+        self.begins = self.chat.is_part();
     }
 
     /// Lays out what changed, and keeps what is in view where it is while text is added below it.
@@ -310,9 +350,8 @@ impl Screen {
             }
             self.selection = Some(s);
         }
+        self.line_up();
         let entries = &self.chat.entries;
-        self.drawn.truncate(entries.len());
-        self.drawn.resize_with(entries.len(), Drawn::default);
         let place = match entries.first().map(|e| &e.body) {
             Some(Body::Hello) => self.chat.place(),
             _ => String::new(),
@@ -427,7 +466,9 @@ impl Screen {
 
     pub fn scroll(&mut self, lines: usize, back: bool) {
         if back {
-            let seen = self.top..(self.top + self.page).min(self.total);
+            // What a summary stands for is there before its line is reached.
+            let seen = self.top.saturating_sub(3 * self.page);
+            let seen = seen..(self.top + self.page).min(self.total);
             let seen: Vec<_> = seen.filter_map(|n| self.entry_at(n)).map(|e| e.0).collect();
             if let (Some(first), Some(last)) = (seen.first(), seen.last()) {
                 self.chat.scrolls_up(*first..last + 1);
@@ -560,10 +601,16 @@ impl Screen {
         // It stands apart from the conversation.
         let gap = edge * head;
         self.creep();
-        let hold = self.hold();
+        // Until something else is done, the window stays at what is the first by now.
+        self.begins &= self.up + self.page >= self.total;
+        let hold = self.hold().filter(|_| !self.begins);
         self.page = height - 1 - gap - head - box_rows.min(height - 2 - gap - head) - above.len();
         self.lay_out(width, hold);
         self.go_there();
+        if self.begins {
+            self.up = self.total;
+            self.begins = self.chat.is_part();
+        }
         self.up = self.up.min(self.total.saturating_sub(self.page));
         if self.up == 0 {
             self.fresh = false;
@@ -571,6 +618,9 @@ impl Screen {
         let end = self.total - self.up;
         self.top = end.saturating_sub(self.page);
         self.stretch();
+        if self.top < AHEAD * self.page && self.chat.lacks_earlier() {
+            self.chat.nears_begin();
+        }
 
         self.low.begin();
         self.draw_transcript(buf, end);

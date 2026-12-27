@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use cheaphand_protocol::{Event, Point, Tally, Way};
 use serde_json::{Value, json};
 
+use super::glance::Walk;
 use super::swap::Stage;
 use super::{Ask, Core, CoreOptions, Fx, NO_START, said};
 use crate::json::Json;
@@ -378,11 +379,11 @@ impl Core {
     }
 
     /// Shows the files that the turn before the message `id` changed, when that message began a turn.
-    pub(super) fn show_due(&mut self, id: &str, fx: &mut Fx) {
+    fn show_due(&self, w: &mut Walk, id: &str, fx: &mut Fx) {
         if !id.is_empty() && !self.known_files.contains_key(id) {
             return;
         }
-        let turn = std::mem::replace(&mut self.due, id.to_owned());
+        let turn = std::mem::replace(&mut w.due, id.to_owned());
         if let Some(files) = self.known_files.get(&turn).filter(|f| !f.is_empty()) {
             fx.events.push(Event::Changed {
                 turn,
@@ -392,11 +393,11 @@ impl Core {
     }
 
     /// Tells what the turn before the message `id` cost, when that message began a turn.
-    pub(super) fn show_cost(&mut self, id: &str, fx: &mut Fx) {
+    fn show_cost(&self, w: &mut Walk, id: &str, fx: &mut Fx) {
         if !id.is_empty() && self.ledger.turn(id).is_none() {
             return;
         }
-        let turn = std::mem::replace(&mut self.due_cost, id.to_owned());
+        let turn = std::mem::replace(&mut w.due_cost, id.to_owned());
         let used = self.ledger.turn(&turn).map(|t| t.used.but_compacting());
         if let Some(used) = used.filter(|u| !u.is_empty()) {
             fx.events.push(Event::Spent { turn, used });
@@ -412,30 +413,14 @@ impl Core {
         fold(&mut self.items, kind, data);
         match kind {
             "user.message" => {
-                Self::show_part(data.text("content"), fx);
-                self.show_own(id, fx);
-                self.show_cost(id, fx);
-                self.show_due(id, fx);
-                if let Some(pill) = self.pill_event(e) {
-                    return fx.events.push(pill);
-                }
-                let text = said(data.text("content"));
+                let mut walk = std::mem::take(&mut self.walk);
+                let text = self.tell_message(e, &mut walk, fx);
+                self.walk = walk;
+                let Some(text) = text else { return };
                 self.unfinished |= !text.is_empty();
-                let told = crate::between::read_from_other(&text);
                 if !text.is_empty() {
                     // It may go on with that.
-                    self.guest = told.is_some();
-                }
-                if let Some((title, text)) = told {
-                    fx.events.push(Event::Told {
-                        from: String::new(),
-                        title: title.to_owned(),
-                        text: text.to_owned(),
-                    });
-                } else if !text.is_empty() {
-                    let text = self.picked_up(&text);
-                    fx.events.push(Event::User { text });
-                    sent_at(e, fx);
+                    self.guest = crate::between::read_from_other(&text).is_some();
                 }
             }
             "session.compaction_complete" if data.flag("success") => self.summed_alone(data, fx),
@@ -443,18 +428,6 @@ impl Core {
                 if !self.named && !crate::between::is_from_other(data.text("title")) =>
             {
                 self.is_titled(data.text("title"));
-            }
-            "tool.execution_start" => {
-                let of = of_the_cli(data.text("toolName"), data.at("arguments"));
-                fx.events.push(match of {
-                    Some((tool, args)) => Event::ToolStart {
-                        id: data.text("toolCallId").to_owned(),
-                        tool: tool.to_owned(),
-                        args,
-                    },
-                    None => tool_start(data),
-                });
-                fx.events.extend(agent_of(data));
             }
             _ => {
                 match kind {
@@ -464,9 +437,43 @@ impl Core {
                     "abort" => self.unfinished = self.was_at_work,
                     _ => {}
                 }
-                show(kind, data, fx)
+                tell_record(kind, data, fx);
             }
         }
+    }
+
+    /// Tells of a message in the records, after what the turn before it still has to tell. Answers
+    /// with what the user said in it, unless it stands for a conversation that was put aside.
+    pub(super) fn tell_message(&self, e: &Value, w: &mut Walk, fx: &mut Fx) -> Option<String> {
+        let (id, content) = (e.text("id"), e.at("data").text("content"));
+        Self::show_part(content, fx);
+        self.show_own(w, id, fx);
+        self.show_cost(w, id, fx);
+        self.show_due(w, id, fx);
+        if let Some(pill) = self.pill_event(e) {
+            fx.events.push(pill);
+            return None;
+        }
+        let text = said(content);
+        if let Some((title, text)) = crate::between::read_from_other(&text) {
+            fx.events.push(Event::Told {
+                from: String::new(),
+                title: title.to_owned(),
+                text: text.to_owned(),
+            });
+        } else if !text.is_empty() {
+            let text = self.picked_up(&text);
+            fx.events.push(Event::User { text });
+            sent_at(e, fx);
+        }
+        Some(text)
+    }
+
+    /// Tells what the last turn still has to tell.
+    pub(super) fn tell_rest(&self, w: &mut Walk, fx: &mut Fx) {
+        self.show_own(w, "", fx);
+        self.show_cost(w, "", fx);
+        self.show_due(w, "", fx);
     }
 
     pub fn event(&mut self, kind: &str, id: &str, data: &Value, now: u64, fx: &mut Fx) {
@@ -500,7 +507,8 @@ impl Core {
             "user.message" => {
                 let text = data.text("content");
                 self.steered.retain(|p| !text.contains(p.as_str()));
-                self.begins.take_if(|p| text.contains(p.as_str()));
+                let began = self.begins.take_if(|p| text.contains(p.as_str()));
+                self.end_comes &= began.is_none();
                 self.reads(data, now, fx);
                 self.read.push((id.to_owned(), text.to_owned()));
             }
@@ -512,6 +520,7 @@ impl Core {
                 self.begin(now, fx);
                 self.running = true;
                 self.calls_made += 1;
+                self.end_comes &= self.begins.is_some();
             }
             "assistant.message_delta" => self.delta(data.text("deltaContent"), fx),
             "assistant.reasoning_delta" => fx.events.push(Event::Thinking {
@@ -549,6 +558,11 @@ impl Core {
             }
             // One that ended for a failure wasn't stopped by the user.
             "session.idle" => {
+                // The end of the turn before this one, which is still on its way.
+                let late = std::mem::take(&mut self.end_comes);
+                if late && self.busy && !self.failed && self.calls_made == 0 {
+                    return;
+                }
                 self.steered.clear();
                 // A stop can come before the runtime wrote down what the turn began with.
                 if self.calls_made == 0 && data.flag("aborted") {
@@ -652,6 +666,23 @@ pub(super) fn sent_at(e: &Value, fx: &mut Fx) {
     if at > 0 {
         fx.events.push(Event::Sent { at });
     }
+}
+
+/// The same for a session that is read back, which may have been held in Copilot CLI.
+pub(super) fn tell_record(kind: &str, data: &Value, fx: &mut Fx) {
+    let of = match kind {
+        "tool.execution_start" => of_the_cli(data.text("toolName"), data.at("arguments")),
+        _ => None,
+    };
+    let Some((tool, args)) = of else {
+        return show(kind, data, fx);
+    };
+    fx.events.push(Event::ToolStart {
+        id: data.text("toolCallId").to_owned(),
+        tool: tool.to_owned(),
+        args,
+    });
+    fx.events.extend(agent_of(data));
 }
 
 /// Shows one record of a conversation as it did when it happened.

@@ -4,7 +4,9 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{About, AgentMode, Permissions};
+use serde_json::Value;
+
+use crate::{About, AgentMode, Happened, Permissions};
 
 /// The answer to `server.info`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -179,6 +181,39 @@ pub struct OpenSession {
     /// Nobody is there to answer questions of the model's.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub unattended: bool,
+    /// Of what was said before only the end is wanted, with so many things of it at least, and the
+    /// rest in pages. A server that doesn't know this sends all of it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last: Option<u64>,
+}
+
+/// One page of what was said in a session: what comes before the place that was asked for.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Earlier {
+    pub events: Vec<Happened>,
+    /// How many things there are before these.
+    pub before: u64,
+}
+
+impl Earlier {
+    /// It as JSON, without a tree of values between.
+    pub fn text(events: &[Happened], before: u64) -> String {
+        let events: Vec<_> = events.iter().map(Happened::to_json).collect();
+        format!("{{\"before\":{before},\"events\":[{}]}}", events.join(","))
+    }
+
+    /// Reads that. What this version doesn't know is left out.
+    pub fn read(v: Value) -> Self {
+        let before = v["before"].as_u64().unwrap_or(0);
+        let Value::Object(mut v) = v else {
+            return Self::default();
+        };
+        let events = match v.remove("events") {
+            Some(Value::Array(all)) => all.into_iter().filter_map(Happened::from_value).collect(),
+            _ => Vec::new(),
+        };
+        Self { events, before }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -196,6 +231,18 @@ pub struct Opened {
     pub intent: bool,
     /// How long the turn that runs has gone on, in milliseconds.
     pub works: u64,
+    /// How many things were said before those that follow, for a client that asked for the `last`.
+    #[serde(skip_serializing_if = "is_none")]
+    pub before: u64,
+    /// The session is still being opened, and what follows was read from its file. If it turns out to
+    /// be something else, or nothing follows, the event `earlier` comes with what was said.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub glance: bool,
+}
+
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde wants it so")]
+const fn is_none(n: &u64) -> bool {
+    *n == 0
 }
 
 /// A skill, a sub-agent or a kept message.

@@ -7,6 +7,7 @@ mod cut;
 mod drive;
 mod events;
 mod form;
+mod glance;
 pub(crate) mod instruct;
 mod intent;
 mod line;
@@ -111,8 +112,9 @@ pub(crate) enum Ask {
         waited: bool,
     },
     Compact,
-    /// Whether a turn still runs, after it was stopped or this was asked so many times before.
-    Stopped(u8),
+    /// Whether the turn of this number still runs, after it was stopped or this was asked so many
+    /// times before.
+    Stopped(u64, u8),
     /// How full the context is, to know it before the next message or to show it. The runtime can
     /// only tell once the session's tools are in place.
     Tools {
@@ -282,6 +284,8 @@ pub(crate) struct Outgoing {
 #[derive(Debug, Default)]
 pub(crate) struct Fx {
     pub events: Vec<Event>,
+    /// How many of these tell what was said before the session was opened, once that is known.
+    pub past: Option<usize>,
     /// To be done as if the user gave them now, one after the other.
     pub commands: Vec<Command>,
     pub calls: Vec<Outgoing>,
@@ -472,11 +476,10 @@ pub(crate) struct Core {
     /// Pictures that messages may name, with their full paths.
     pub images: HashMap<String, PathBuf>,
     resuming: bool,
-    /// The message whose turn's files are to be shown next.
-    due: String,
-    /// What the user ran themselves, and the message after which that is to be shown next.
+    /// How far the records are told.
+    walk: glance::Walk,
+    /// What the user ran themselves.
     pub own: Vec<own::OwnCall>,
-    own_after: String,
     old_points: Vec<Point>,
     /// The conversation as the model sees it.
     items: Items,
@@ -555,6 +558,11 @@ pub(crate) struct Core {
     /// The runtime works on a turn, or was given one. The session is also busy between two of them.
     running: bool,
     stopping: bool,
+    /// How many turns there were.
+    turns: u64,
+    /// The last turn was taken for over before the runtime told its end, which may still come once
+    /// the next one is on its way.
+    end_comes: bool,
     /// The user stopped it, and nothing was said to it since.
     rests: bool,
     failed: bool,
@@ -574,8 +582,6 @@ pub(crate) struct Core {
     /// What it used, and whether the user's next message begins another turn.
     pub ledger: Ledger,
     new_turn: bool,
-    /// The message whose turn's cost is to be told next.
-    due_cost: String,
     /// The last message came from another session.
     guest: bool,
     /// The sessions that calls were found to be about when they were asked about.
@@ -1281,6 +1287,7 @@ impl Core {
             return;
         }
         self.busy = true;
+        self.turns += 1;
         self.new_turn = true;
         self.rests = false;
         self.stops_no_more();
@@ -1393,7 +1400,11 @@ impl Core {
     /// Stops the turn once the runtime has what it was given.
     fn stop_turn(&self, fx: &mut Fx) {
         if self.sending == 0 {
-            fx.call("session.abort", self.of(json!({})), Ask::Stopped(0));
+            fx.call(
+                "session.abort",
+                self.of(json!({})),
+                Ask::Stopped(self.turns, 0),
+            );
         }
     }
 
@@ -1406,13 +1417,22 @@ impl Core {
     }
 
     /// The runtime says when a turn that was stopped is over, but not where it had yet to begin.
-    pub(super) fn is_stopped(&mut self, r: &Value, times: u8, now: u64, fx: &mut Fx) {
-        if !self.stopping || !self.running || self.stage != Stage::None {
+    pub(super) fn is_stopped(
+        &mut self,
+        r: &Value,
+        (turn, times): (u64, u8),
+        now: u64,
+        fx: &mut Fx,
+    ) {
+        // It may be late word of a turn that is over.
+        let stops = self.stopping && self.running && turn == self.turns;
+        if !stops || self.stage != Stage::None {
         } else if times < MOST_ASKED {
-            let ask = Ask::Stopped(times + 1);
+            let ask = Ask::Stopped(turn, times + 1);
             fx.call("session.metadata.isProcessing", self.of(json!({})), ask);
         } else if r.get("processing") == Some(&json!(false)) {
             self.never_began(fx);
+            self.end_comes = true;
             self.turn_over(true, now, fx);
         }
     }

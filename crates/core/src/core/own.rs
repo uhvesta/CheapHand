@@ -8,6 +8,7 @@ use cheaphand_protocol::Event;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use super::glance::Walk;
 use super::{Core, Fx};
 use crate::config::write_whole;
 use crate::store::session_dir;
@@ -60,8 +61,8 @@ impl Core {
     }
 
     /// Shows those that came after the message before this one, while a session is read back.
-    pub(super) fn show_own(&mut self, next: &str, fx: &mut Fx) {
-        let after = std::mem::replace(&mut self.own_after, next.to_owned());
+    pub(super) fn show_own(&self, w: &mut Walk, next: &str, fx: &mut Fx) {
+        let after = std::mem::replace(&mut w.own_after, next.to_owned());
         fx.events.extend(self.own_events(&after));
     }
 

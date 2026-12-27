@@ -298,6 +298,41 @@ fn whatever_may_change_something_is_not_reading() {
 }
 
 #[test]
+fn what_is_nested_too_deep_is_asked_about() {
+    let deep = |open: &str, close: &str| {
+        let n = 20_000;
+        [open.repeat(n), "a,b".to_owned(), close.repeat(n)].concat()
+    };
+    for s in [
+        format!("cat {}", deep("{", "}")),
+        format!("cat {}", deep("{", "")),
+        format!("cat {}", deep("{a}", "")),
+        format!("cat {}", deep("{x,", "}")),
+        deep("(", ")"),
+        format!("echo {}", deep("$(", ")")),
+        format!("echo {}", deep("\"$(echo ", ")\"")),
+        format!("cat {}", deep("<(", ")")),
+        format!("echo {}", deep("$((", "))")),
+        format!("echo {}", deep("${a:-", "}")),
+        format!("echo {}", deep("`", "`")),
+        format!("eval {}", deep("eval ", "")),
+    ] {
+        let (p, here) = (parse(&s), at(Path::new("/w/p")));
+        let short = &s[..20];
+        assert!(!reads(&s), "{short}");
+        assert!(
+            !super::super::only_edits(&p, here, &["/w/p".into()]),
+            "{short}"
+        );
+        super::super::inner(&p);
+    }
+    // These are read one after the other.
+    parse(&deep("if true; then ", "; fi"));
+    parse(&deep("while { ", "; }; do ls; done"));
+    assert!(reads("ls {a,{b,{c,d}}}"));
+}
+
+#[test]
 fn places_with_secrets_are_known() {
     for s in [
         "cat ~/.ssh/config",

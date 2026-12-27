@@ -170,6 +170,12 @@ pub enum Ask {
         session: String,
         path: String,
     },
+    /// What was said before the `before`th thing: a page of about `size` bytes, or of the usual size.
+    Earlier {
+        session: String,
+        before: u64,
+        size: usize,
+    },
     /// The plugins, or the skills, of a folder: to show them, or the one of this name, or to
     /// switch that one if it isn't `to` yet.
     Extras {
@@ -370,6 +376,14 @@ impl Ask {
                 ),
                 KindWish::Remove(name) => ("kinds.remove", json!({"cwd": cwd, "name": name})),
             },
+            Self::Earlier {
+                session,
+                before,
+                size,
+            } => (
+                "session.earlier",
+                json!({"session": session, "before": before, "size": size}),
+            ),
             Self::Export { session, path } => {
                 ("session.export", json!({"session": session, "path": path}))
             }
@@ -391,6 +405,16 @@ impl Chat {
             && self.was_left(o)
         {
             return self.leave_opened(answer);
+        }
+        if let Ask::Earlier {
+            session, before, ..
+        } = &ask
+        {
+            return match answer {
+                Ok(v) => self.earlier_came(session, *before, v),
+                Err(_) if *session == self.session => self.earlier_failed(),
+                Err(_) => {}
+            };
         }
         let opens = matches!(ask, Ask::Open(_));
         let installs = matches!(ask, Ask::Runtime { .. });
@@ -516,6 +540,8 @@ impl Chat {
 
     fn take_answer(&mut self, ask: Ask, v: Value) -> Result<(), String> {
         match ask {
+            // It was dealt with before.
+            Ask::Earlier { .. } => {}
             Ask::Open(_) => {
                 let o: Opened = read(v)?;
                 self.opened_with(&o);

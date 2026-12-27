@@ -263,7 +263,7 @@ impl Screen {
                 return Act::Nothing;
             }
             KeyCode::Home if ctrl => {
-                self.up = self.total;
+                self.go_to_begin();
                 return Act::Nothing;
             }
             KeyCode::End if ctrl => {
@@ -470,7 +470,7 @@ impl Screen {
             (KeyCode::Enter | KeyCode::Char(' '), Some(i)) => self.fold(i),
             (KeyCode::Esc, Some(_)) => self.cursor = None,
             (KeyCode::End, _) if self.up > 0 => self.up = 0,
-            (KeyCode::Home, _) if self.total > self.page => self.up = self.total,
+            (KeyCode::Home, _) if self.total > self.page => self.go_to_begin(),
             (KeyCode::Char('?'), _) if self.chat.questions.is_empty() && !self.vim.normal => {
                 self.shows_keys = true;
             }

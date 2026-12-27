@@ -21,8 +21,8 @@ pub use about::{
     Review, Sent, Standing, pull_of,
 };
 pub use api::{
-    Archived, Commit, FileText, FolderFiles, FolderInfo, Kept, Losses, OpenSession, Opened,
-    PluginAdded, PluginEntry, PluginList, PluginOffer, PluginsUpdated, PullEntry, PullList,
+    Archived, Commit, Earlier, FileText, FolderFiles, FolderInfo, Kept, Losses, OpenSession,
+    Opened, PluginAdded, PluginEntry, PluginList, PluginOffer, PluginsUpdated, PullEntry, PullList,
     PullNote, Pulled, Reviewed, SaidIn, ServerInfo, SessionEntry, SessionList, ShellInfo,
     SkillEntry, SkillList,
 };

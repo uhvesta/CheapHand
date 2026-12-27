@@ -12,6 +12,7 @@ mod intents;
 mod live;
 mod names;
 mod notes;
+mod pages;
 mod peer;
 mod plugins;
 mod pulls;

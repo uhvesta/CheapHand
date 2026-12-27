@@ -17,6 +17,7 @@ use crate::keys::Act;
 use crate::screen::Screen;
 use crate::theme::Theme;
 
+mod earlier;
 mod pasted;
 
 const S: &str = "s1";
@@ -1690,8 +1691,10 @@ fn a_summary_is_told_of_in_a_few_lines_and_read_when_it_is_opened() {
             .filter(|a| a.0 == "session.read_pill")
             .count()
     };
-    up(&mut t);
     assert_eq!(asks(&t), 0);
+    // It is asked for a little before that line comes into view.
+    up(&mut t);
+    assert_eq!(asks(&t), 1);
     for _ in 0..20 {
         up(&mut t);
     }

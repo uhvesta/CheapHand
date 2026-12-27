@@ -266,7 +266,7 @@ async fn a_long_session_is_soon_open_again() {
     r.time(
         "a session of 3,000 turns, until its end",
         from.elapsed(),
-        ms(4000),
+        ms(500),
     );
     let (client, _events) = connect(&w.path("home")).await.unwrap();
     let server = client.info().await.unwrap().pid;

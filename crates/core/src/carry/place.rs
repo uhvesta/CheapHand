@@ -1,6 +1,7 @@
 //! Takes a parcel in and lays it out: first the folders, then the sessions, which nobody sees before
 //! the other machine has let go of them. What was here and is changed can be put back.
 
+use std::collections::BTreeSet;
 use std::fs::{self, DirBuilder, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -56,6 +57,9 @@ struct Changed {
     tree: String,
     /// Its index, in the folder of the move.
     index: Option<PathBuf>,
+    /// What its tree says nothing of, since it is too large for one or Git ignores it: what came,
+    /// with the folders made for that, and where in the folder of the move lies what was there.
+    came: Vec<(PathBuf, Option<PathBuf>)>,
 }
 
 fn state(dir: &Path) -> Option<State> {
@@ -508,6 +512,10 @@ impl Laying<'_> {
                 && crate::shell::is_kept(&c.path, &at.join(&c.path));
             if key { &mut stays } else { &mut paths }.push(c.path);
         }
+        // One of these may come as a small one.
+        let goes = |f: &&String| tracked.contains(*f) && !p.large.contains(f);
+        let goes = now.skipped.iter().filter(goes).map(|f| at.join(f));
+        self.put_aside(at, goes.collect())?;
         let done = shadow.restore(&p.tree, &now.tree, &paths).map_err(say)?;
         for f in &done.failed {
             // What Git ignores here for its user isn't seen.
@@ -517,11 +525,6 @@ impl Laying<'_> {
                     self.short(&at.join(f)),
                     self.index.host
                 ));
-            }
-        }
-        for f in now.skipped.iter().filter(|f| tracked.contains(*f)) {
-            if !p.large.contains(f) {
-                let _ = fs::remove_file(at.join(f));
             }
         }
         self.lay_files(n, i, at)?;
@@ -551,10 +554,66 @@ impl Laying<'_> {
         super::look::is_as_left(self.home, &self.state.ids, at)
     }
 
+    /// Takes these away from a folder that was here, and writes down first what is to come in their
+    /// place or anew.
+    fn put_aside(&mut self, at: &Path, paths: Vec<PathBuf>) -> Result<(), String> {
+        let mut no: usize = self.state.changed.iter().map(|c| c.came.len()).sum();
+        let Some(c) = self.state.changed.iter_mut().find(|c| c.path == at) else {
+            return Ok(());
+        };
+        let from = c.came.len();
+        let mut made = BTreeSet::new();
+        for to in paths {
+            let was = match fs::symlink_metadata(&to) {
+                Ok(m) if m.is_dir() => continue,
+                Ok(_) => {
+                    no += 1;
+                    Some(self.dir.join(format!("was-{no}")))
+                }
+                Err(_) => {
+                    let above = to.ancestors().skip(1).take_while(|d| *d != at);
+                    let mut new: Vec<_> = above.filter(|d| !d.exists()).collect();
+                    new.reverse();
+                    for d in new {
+                        if made.insert(d.to_owned()) {
+                            c.came.push((d.to_owned(), None));
+                        }
+                    }
+                    None
+                }
+            };
+            c.came.push((to, was));
+        }
+        let came = c.came[from..].to_vec();
+        if came.is_empty() {
+            return Ok(());
+        }
+        save(&self.dir, &self.state)?;
+        for (to, was) in came {
+            if let Some(was) = was {
+                move_file(&to, &was).map_err(io_at(&to))?;
+            }
+        }
+        Ok(())
+    }
+
     /// Files that came as they are.
     fn lay_files(&mut self, n: usize, i: usize, at: &Path) -> Result<(), String> {
         let of = |w: &What| matches!(w, What::File { root, plot, .. } | What::Link { root, plot, .. } | What::Blob { root, plot, .. } if (*root, *plot) == (n, i));
-        for part in self.parts(of) {
+        let parts = self.parts(of);
+        let comes = |p: &Part| {
+            let (path, large) = match &p.what {
+                What::File { path, large, .. } => (path, *large),
+                What::Blob { path, .. } => (path, true),
+                What::Link { path, .. } => (path, false),
+                _ => return None,
+            };
+            let to = at.join(path);
+            let stays = behind_link(at, path) || (!large && fs::symlink_metadata(&to).is_ok());
+            (!stays).then_some(to)
+        };
+        self.put_aside(at, parts.iter().filter_map(comes).collect())?;
+        for part in parts {
             let (path, large) = match &part.what {
                 What::File { path, large, .. } => (path, *large),
                 What::Blob { path, .. } => (path, true),
@@ -802,6 +861,15 @@ fn put_file(from: &Path, to: &Path, mode: u32) -> io::Result<()> {
     fs::remove_file(from)
 }
 
+/// Moves a file, also to another disk.
+fn move_file(from: &Path, to: &Path) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::rename(from, to).or_else(|_| {
+        let mode = fs::metadata(from)?.permissions().mode();
+        put_file(from, to, mode)
+    })
+}
+
 /// Shows the sessions of a move that is laid out, once the other machine has let go of them. Says
 /// which these are.
 ///
@@ -867,6 +935,15 @@ pub(super) fn undo(home: &Path, dir: &Path) {
     for c in s.changed.iter().rev() {
         if s.made.iter().any(|m| c.path.starts_with(m)) || is_new(&c.path) {
             continue;
+        }
+        for (at, was) in c.came.iter().rev() {
+            match was {
+                Some(was) if was.exists() => drop(move_file(was, at)),
+                // It was never taken away.
+                Some(_) => {}
+                // A folder goes if nothing else is in it.
+                None => drop(fs::remove_file(at).or_else(|_| fs::remove_dir(at))),
+            }
         }
         if let Some(b) = &c.git {
             let _ = git::go_back(&c.path, b, c.index.as_deref());

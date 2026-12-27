@@ -58,11 +58,17 @@ pub(super) fn work_on_files() -> mpsc::UnboundedSender<FileJob> {
         // What the files held when the model last saw or wrote them.
         let mut known: HashMap<PathBuf, u64> = HashMap::new();
         while let Some(mut j) = from.recv().await {
+            let (job, inbox) = (j.job, j.inbox.clone());
             // It was stopped before it began.
-            if !matches!(j.orders.try_recv(), Err(TryRecvError::Empty)) {
+            if let Some(why) = j.stopped() {
+                let d = JobDone {
+                    status: why.to_owned(),
+                    ..JobDone::default()
+                };
+                let news = News::Done(d);
+                let _ = inbox.send(Inbox::News { job, news });
                 continue;
             }
-            let (job, inbox) = (j.job, j.inbox.clone());
             let from = Instant::now();
             let cwd = j.cwd.clone();
             let writes = j.call.writes();
@@ -118,6 +124,19 @@ pub(super) fn work_on_files() -> mpsc::UnboundedSender<FileJob> {
 }
 
 impl FileJob {
+    /// Why it isn't to be done any more, if it isn't. In the background it is as good as at work.
+    fn stopped(&mut self) -> Option<&'static str> {
+        loop {
+            match self.orders.try_recv() {
+                Ok(Control::Kill(why)) => return Some(why),
+                Ok(Control::Detach) => {}
+                // Nobody waits for an answer either.
+                Err(TryRecvError::Disconnected) => return Some(BY_USER),
+                Err(TryRecvError::Empty) => return None,
+            }
+        }
+    }
+
     fn run(&self) -> Result<Worked, String> {
         let path = self.call.path();
         if let Some(roots) = self.roots.as_ref().filter(|_| self.call.writes()) {
@@ -464,6 +483,42 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[tokio::test]
+    async fn work_on_a_file_that_is_stopped_before_its_turn_is_answered() {
+        let t = tempfile::tempdir().unwrap();
+        let (inbox, mut news) = mpsc::unbounded_channel();
+        let work = work_on_files();
+        for (job, order) in [
+            (1, Control::Kill(BY_USER)),
+            // There is nothing in it that could go on by itself.
+            (2, Control::Detach),
+        ] {
+            let args = json!({"path": format!("{job}"), "content": "x"});
+            let (control, orders) = mpsc::unbounded_channel();
+            control.send(order).unwrap();
+            let _ = work.send(FileJob {
+                job,
+                call: FileCall::parse("write", &args, t.path(), t.path()).unwrap(),
+                cwd: t.path().into(),
+                limit: 100,
+                roots: None,
+                orders,
+                inbox: inbox.clone(),
+            });
+            let Some(Inbox::News {
+                job: of,
+                news: News::Done(d),
+            }) = news.recv().await
+            else {
+                panic!()
+            };
+            let done = job == 2;
+            assert_eq!((of, d.ok), (job, done));
+            assert_eq!(d.status, if done { "" } else { BY_USER });
+            assert_eq!(t.path().join(format!("{job}")).exists(), done);
+        }
+    }
 
     #[test]
     fn the_sandbox_holds_for_tools_that_write_files() {

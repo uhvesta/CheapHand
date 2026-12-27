@@ -9,6 +9,7 @@ use crate::mcp::ServersOff;
 use crate::runtime::CantOpen;
 use crate::served::{Served, served};
 
+mod glance;
 mod line;
 
 /// A session with the runtime played by the test.
@@ -771,17 +772,60 @@ fn a_stop_is_over_though_the_turn_never_began() {
     assert!(p.nothing_sent());
     for _ in 0..MOST_ASKED {
         p.reply(
-            |a| matches!(a, Ask::Stopped(_)),
+            |a| matches!(a, Ask::Stopped(..)),
             json!({"processing": false}),
         );
         assert!(p.core.busy);
     }
     p.reply(
-        |a| matches!(a, Ask::Stopped(_)),
+        |a| matches!(a, Ask::Stopped(..)),
         json!({"processing": false}),
     );
     assert!(p.events.contains(&Event::Idle { aborted: true }));
     assert_eq!(p.sent(), "go\n\nand now");
+}
+
+#[test]
+fn late_word_that_a_turn_is_over_ends_no_other() {
+    let stopped = |a: &Ask| matches!(a, Ask::Stopped(..));
+    let not = json!({"processing": false});
+    // It was taken for over, and the runtime says so only once the next one is on its way.
+    let mut p = Play::new(|_| {});
+    p.say("go");
+    p.sent();
+    p.tell(Command::Abort);
+    for _ in 0..=MOST_ASKED {
+        p.reply(stopped, not.clone());
+    }
+    assert_eq!(p.idles(), 1);
+    p.say("now");
+    assert_eq!(p.sent(), "go\n\nnow");
+    p.event("session.idle", json!({"aborted": true}));
+    assert!(p.core.busy && p.idles() == 1);
+    p.turn("go\n\nnow");
+    p.answer("Done.");
+    assert!(p.events.contains(&Event::Idle { aborted: false }));
+    p.say("more");
+    assert_eq!(p.sent(), "more");
+
+    // The answer to whether it runs is there after the next one was stopped as well.
+    let mut p = Play::new(|_| {});
+    p.say("go");
+    p.sent();
+    p.turn("go");
+    p.tell(Command::Abort);
+    for _ in 0..MOST_ASKED {
+        p.reply(stopped, not.clone());
+    }
+    p.event("session.idle", json!({"aborted": true}));
+    p.say("now");
+    p.sent();
+    p.tell(Command::Abort);
+    p.reply(stopped, not);
+    assert!(p.core.busy && p.idles() == 1);
+    p.turn("now");
+    p.event("session.idle", json!({"aborted": true}));
+    assert!(!p.core.busy && p.core.owed().said.is_empty());
 }
 
 #[test]

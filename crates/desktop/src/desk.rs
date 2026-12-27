@@ -306,6 +306,9 @@ pub enum Do {
     Find,
     /// The place that was found is in view.
     Revealed,
+    /// The user comes near the first of what is here of the session, and wants to see its begin.
+    NearsBegin,
+    Begin,
 }
 
 impl Do {
@@ -2787,6 +2790,8 @@ impl Desking {
             Do::Copy(text, what) => c.copy(text, &what),
             Do::Background => c.to_background(),
             Do::Find => c.find(""),
+            Do::NearsBegin => c.nears_begin(),
+            Do::Begin => c.go_to_begin(),
             Do::Revealed => {
                 c.found = None;
                 c.reveal = None;

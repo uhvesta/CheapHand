@@ -340,6 +340,47 @@ async fn one_at_work_waits_and_one_that_is_stopped_stays() {
 }
 
 #[tokio::test]
+async fn one_that_is_stopped_while_it_is_packed_can_go_at_once() {
+    let Some(mut r) = Rig::new(Script::new([says("One.")]), Script::new([])).await else {
+        return;
+    };
+    // Enough that it takes a while.
+    r.a.write("work/big.txt", &"0123456789abcdef\n".repeat(200_000));
+    let id = r.begin(&r.new_session()).await;
+    r.turn("", &id, "one").await;
+    let take = Take {
+        session: id.clone(),
+        ..Take::default()
+    };
+    let h = r.fleet.weigh("", "box", take).await.unwrap();
+    let ask = json!({"take": h.take, "room": h.room, "sessions": [id]});
+    let c = r.client("");
+    // The first time its session has to close, and the second time it is packed at once.
+    for _ in 0..2 {
+        let (first, ask1) = (c.clone(), ask.clone());
+        let first = tokio::spawn(async move { first.call("move.pack", ask1).await });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        c.call("move.drop", json!({"session": id})).await.unwrap();
+        let p = c.call("move.pack", ask.clone()).await.unwrap();
+        let _ = first.await.unwrap();
+        for _ in 0..10 {
+            let read = c.call("move.read", json!({"id": p["id"], "at": 0, "most": 10}));
+            read.await.unwrap();
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        c.call("move.drop", json!({"id": p["id"]})).await.unwrap();
+    }
+    for _ in 0..100 {
+        let left = std::fs::read_dir(r.a.path("home/moves"));
+        if left.map_or(0, Iterator::count) == 0 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("a parcel is left");
+}
+
+#[tokio::test]
 async fn one_that_was_let_go_of_is_taken_up_later() {
     let Some(mut r) = Rig::new(Script::new([says("One.")]), Script::new([])).await else {
         return;

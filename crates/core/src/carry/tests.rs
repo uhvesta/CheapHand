@@ -673,6 +673,44 @@ fn what_is_broken_off_leaves_no_trace() {
 }
 
 #[test]
+fn files_that_no_copy_has_are_put_back_too() {
+    let (_dir, a, b) = two();
+    shop(&a);
+    let big = |end: &str| "x".repeat(12 << 20) + end;
+    a.write("shop/in git.bin", &big("one"));
+    a.write("shop/goes.bin", &big("goes"));
+    a.sh(
+        "shop",
+        "git stash -q; git checkout -q main; git add *.bin; git commit -qm big;
+         git push -q origin main; git checkout -q work; git merge -q main; git stash pop -q",
+    );
+    b.sh(
+        "",
+        &format!("git clone -q {} shop", a.at("far.git").display()),
+    );
+    let was = (files(&b.at("shop")), b.sh("shop", STAND));
+    a.sh("shop", "rm goes.bin");
+    a.write("shop/in git.bin", &big("two"));
+    a.write("shop/new/deep/new.bin", &big("new"));
+    a.session("s1", "shop");
+    let chosen = Take {
+        files: vec![a.at("shop/.env").display().to_string()],
+        ..take("s1")
+    };
+    let (r, id, _) = carried(&a, &b, &chosen).unwrap();
+    assert_eq!(r.roots[0].how, How::There, "{}", r.roots[0].why);
+    assert_eq!(b.read("shop/.env"), "KEY=1\n");
+    assert!(b.at("shop/new/deep/new.bin").exists() && !b.at("shop/goes.bin").exists());
+    assert!(b.read("shop/in git.bin").ends_with("two"));
+    drop_move(&b.home, &id);
+    let now = (files(&b.at("shop")), b.sh("shop", STAND));
+    let names = |f: &BTreeSet<(String, String)>| f.iter().map(|f| f.0.clone()).collect::<Vec<_>>();
+    assert_eq!(names(&now.0), names(&was.0));
+    assert!(now == was);
+    assert!(!b.at("shop/new").exists());
+}
+
+#[test]
 fn nothing_gets_out_of_its_place() {
     let (_dir, _a, b) = two();
     let other = b.at("other");

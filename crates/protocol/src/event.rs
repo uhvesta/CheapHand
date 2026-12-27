@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::{
     AgentMode, Command, Field, GoalState, IntentState, Keep, Permissions, PullOf, Spending, Tally,
@@ -524,6 +525,17 @@ pub enum Event {
     ShellEnded {
         shell: String,
     },
+    /// All that was said in a session before it was opened, as the server gets it. Clients get each of
+    /// these by itself, or the last of them.
+    Past {
+        events: Vec<Event>,
+    },
+    /// To a client that asks for pages and got a `glance`: what it has of the past isn't what was said,
+    /// and all of it goes. What follows takes its place, with `before` things before that, which
+    /// [`session.earlier`](crate::Earlier) tells.
+    Earlier {
+        before: u64,
+    },
     /// Files that a turn changed.
     Changed {
         turn: String,
@@ -719,6 +731,14 @@ impl Happened {
             event: &self.event,
         };
         serde_json::to_string(&flat).unwrap_or_default()
+    }
+
+    /// Reads it from a value.
+    pub fn from_value(v: Value) -> Option<Self> {
+        let agent = v["agent"].as_str().filter(|a| !a.is_empty());
+        let agent = agent.map(str::to_owned);
+        let event = serde_json::from_value(v).ok()?;
+        Some(Self { agent, event })
     }
 
     /// Reads what [`Happened::to_json`] wrote. `None` for an event that this version doesn't know.

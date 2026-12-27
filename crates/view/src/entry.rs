@@ -388,6 +388,8 @@ pub struct Entry {
     pub(crate) reads: bool,
     /// The user took the line that it shared apart.
     pub(crate) apart: bool,
+    /// The user said it, though it shows as something else, as comments do.
+    pub(crate) said: bool,
     /// The parts of a message that a long text was pasted into, where that stands folded.
     pub(crate) parts: Vec<Part>,
     /// A message for the turn at work that the model hasn't read yet.
@@ -446,7 +448,7 @@ impl Entry {
             && match &self.body {
                 Body::User(_) => true,
                 Body::Compacted(s) => !s.id.is_empty(),
-                _ => false,
+                _ => self.said,
             }
     }
 

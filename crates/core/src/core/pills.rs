@@ -172,6 +172,17 @@ struct Told<'a> {
     used: Tally,
 }
 
+/// The same without what it holds, which takes the longest to read.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Head {
+    label: String,
+    before: u64,
+    after: u64,
+    n: u64,
+    used: Tally,
+}
+
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Record<'a> {
@@ -727,7 +738,7 @@ impl Core {
     pub(super) fn pill_event(&self, e: &Value) -> Option<Event> {
         let id = holds(e)?;
         let file = self.file_of(id)?;
-        let kept = told(&file)?;
+        let kept: Head = serde_json::from_str(&file).ok()?;
         let message = e.at("data").text("content");
         let (_, text) = pill_in(message)?;
         let n = match kept.n {

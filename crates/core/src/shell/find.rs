@@ -1,5 +1,6 @@
 //! What the tests of `find` say about a file: whether its name may be printed.
 
+use super::parse::MOST_DEPTH;
 use super::places::patterned;
 use super::search::{Given, may, surely};
 
@@ -57,6 +58,8 @@ pub(super) struct Find {
     prunes: bool,
     prints: bool,
     pub follow: bool,
+    /// How many brackets and `!` stand around the test that is being read.
+    deep: usize,
 }
 
 /// What is asked about.
@@ -79,6 +82,7 @@ impl Find {
                 .iter()
                 .any(|p| has(p)),
             follow: has("-L") || has("-follow"),
+            deep: 0,
         };
         let begins = |t: &str| t.starts_with('-') || matches!(t, "(" | ")" | "!" | ",");
         let at = words
@@ -135,15 +139,30 @@ impl Find {
         Some(Test::And(out))
     }
 
+    /// What `read` makes of the words within a bracket or behind a `!`. Too deep nobody can tell.
+    fn within(
+        &mut self,
+        rest: &mut Vec<&str>,
+        read: fn(&mut Self, &mut Vec<&str>) -> Option<Test>,
+    ) -> Option<Test> {
+        self.deep += 1;
+        if self.deep > MOST_DEPTH {
+            return None;
+        }
+        let test = read(self, rest)?;
+        self.deep -= 1;
+        Some(test)
+    }
+
     fn one(&mut self, rest: &mut Vec<&str>) -> Option<Test> {
         let w = rest.pop()?;
         let value = if VALUED.contains(&w) { rest.pop()? } else { "" };
         Some(match w {
             "(" => {
-                let t = self.or(rest)?;
+                let t = self.within(rest, Self::or)?;
                 (rest.pop()? == ")").then_some(t)?
             }
-            "!" | "-not" => Test::Not(Box::new(self.one(rest)?)),
+            "!" | "-not" => Test::Not(Box::new(self.within(rest, Self::one)?)),
             "-name" | "-iname" | "-path" | "-ipath" | "-wholename" | "-type" => {
                 Test::Has(w.to_owned(), value.to_owned())
             }
@@ -351,6 +370,11 @@ mod tests {
             "b -path b/a -prune -o -print",
         ] {
             assert!(!prints(s, "a/.env"), "{s}");
+        }
+        // Nobody can tell what is nested without an end.
+        for (open, close) in [("( ", " )"), ("! ", ""), ("-not ( ", " )")] {
+            let nested = |n| format!(". {}-name *.rs{}", open.repeat(n), close.repeat(n));
+            assert!(!prints(&nested(2), "a/.env") && prints(&nested(20_000), "a/.env"));
         }
     }
 }

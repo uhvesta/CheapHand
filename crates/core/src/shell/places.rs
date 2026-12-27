@@ -122,7 +122,7 @@ const FETCHED: [&str; 7] = [
 /// Most entries of a folder that are looked at, and most names that a pattern may find. With more,
 /// a person is asked.
 const MOST_SEEN: usize = 20_000;
-/// Most ways to write out a word with braces.
+/// Most ways to write out a word with braces, and most braces in it.
 const MOST_SPELLED: usize = 256;
 
 fn keeps(text: &str) -> bool {
@@ -306,6 +306,9 @@ pub(super) fn spelled(text: &str) -> Option<Vec<String>> {
     let Some(open) = text.find('{') else {
         return Some(vec![text.to_owned()]);
     };
+    if text.matches('{').count() > MOST_SPELLED {
+        return None;
+    }
     let (mut depth, mut from, mut parts, mut end) = (0, open + 1, Vec::new(), None);
     for (i, c) in text[open..].char_indices().map(|(i, c)| (open + i, c)) {
         match c {

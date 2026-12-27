@@ -365,7 +365,8 @@ impl Command {
         o.insert("method".to_owned(), Value::from(name));
         let c: Self = serde_json::from_value(Value::Object(o)).map_err(|e| {
             let why = e.to_string();
-            if why.starts_with("unknown variant") && why.contains(&format!("`{name}`")) {
+            // One in its fields may be unknown too, and then the names of all are told.
+            if why.starts_with(&format!("unknown variant `{name}`")) {
                 BadCommand::Unknown(name.to_owned())
             } else {
                 BadCommand::Fields(format!("session.{name}: {why}."))

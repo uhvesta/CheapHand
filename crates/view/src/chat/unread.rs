@@ -18,6 +18,8 @@ pub(super) struct Unread {
     past: u64,
     /// How long the turn had gone on that ran there when it was opened.
     works: u64,
+    /// The turns that are new, and how long the last one goes on, for when the past comes again.
+    again: (u64, u64),
     /// The first entry that is new, by its key.
     new: Option<u64>,
     /// The server knows that the user has the end before their eyes.
@@ -78,6 +80,16 @@ impl Chat {
         let turns = if self.is_beside() { 0 } else { o.turns };
         let u = &mut self.unread;
         (u.past, u.works, u.turns, u.told) = (o.past, o.works, turns, false);
+        if o.before > 0 || o.glance {
+            self.part_opened(o);
+            self.unread.again = (turns, o.works);
+        }
+    }
+
+    /// What was here of the past goes, and comes again.
+    pub(super) fn unread_anew(&mut self) {
+        let u = &mut self.unread;
+        (u.new, (u.turns, u.works)) = (None, u.again);
     }
 
     /// Whether what was said last answers comments on the changes, so that it shows among those.
@@ -105,6 +117,9 @@ impl Chat {
 
     /// Another event was taken in, which with `whole` was the last of the past.
     pub(super) fn one_more(&mut self, whole: bool) {
+        if self.unread.past == 1 {
+            self.glance_is_here();
+        }
         let u = &mut self.unread;
         let last = if u.past > 0 {
             u.past -= 1;

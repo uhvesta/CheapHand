@@ -5,6 +5,7 @@ use cheaphand_text::{first_line, image_word, match_files};
 
 use super::ask::Says;
 use super::beside::OF_A_SESSION;
+use super::earlier::Whole;
 use super::travel::Trip;
 use super::{Ask, Chat, Effect, Leaving, Shows};
 use crate::commands::{DOCTOR, INIT, builtins, known, others, review, setting_of};
@@ -909,6 +910,10 @@ impl Chat {
 
     /// `/copy`, `/copy code`, `/copy output` and `/copy command`.
     pub fn copy_named(&mut self, what: &str) {
+        let further = what == "code" || what.parse::<usize>().is_ok_and(|n| n > 1);
+        if further && self.is_part() {
+            return self.once_whole(Whole::Copy(what.to_owned()));
+        }
         let latest = self.entries.iter().rev();
         let found = match what {
             "code" => return self.copy_code(),

@@ -343,6 +343,8 @@ pub struct Shell {
     peeks: [pasting::Peek; 2],
     titled: String,
     panes: HashMap<u64, Pane>,
+    /// The pane that is scrolled by a page or more, its list, and how far it has to go yet.
+    paging: Option<(u64, gpui::ListState, gpui::Pixels)>,
     rows: Rc<Vec<Row>>,
     rows_of: u64,
     /// The order that the sessions had when the mouse came over them, which they keep while it is
@@ -613,6 +615,7 @@ impl Shell {
             put: [(0, 0); 2],
             peeks: Default::default(),
             panes: HashMap::new(),
+            paging: None,
             rows: Rc::default(),
             rows_of: 0,
             held: Vec::new(),
@@ -968,6 +971,7 @@ impl Shell {
             self.mind_plan(d, window, cx);
             let pane = self.panes.entry(t.id).or_default();
             pane.keep_step(c);
+            pane.mind_begin(!c.is_part());
             self.marks
                 .follow(copying::talk_area(t.id), |r| pane.find(r));
             pane.mind_news(c);
@@ -1425,6 +1429,10 @@ impl Shell {
             let front = this.store.with_state(|d| d.front);
             if let Some(p) = this.panes.get_mut(&front) {
                 p.let_go(shows);
+                let near = p.is_near_begin();
+                if near && this.store.with_state(|d| d.in_view().chat.lacks_earlier()) {
+                    this.act(Do::NearsBegin, window, cx);
+                }
             }
             let shows = shows || state.is_following_tail();
             if this.store.with_state(|d| d.at_end) != shows {

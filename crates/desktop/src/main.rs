@@ -30,7 +30,10 @@ const NAME: &str = "cheaphand";
 const ID: &str = "dev.cheaphand.desktop";
 
 fn main() -> ExitCode {
-    let asked = match read_args(std::env::args().skip(1)) {
+    // The name of a folder may be none that can be written here, and then there is none.
+    let words = std::env::args_os().skip(1);
+    let words = words.map(|w| w.to_string_lossy().into_owned());
+    let asked = match read_args(words) {
         Ok(a) => a,
         Err(why) => {
             eprintln!("cheaphand-desktop: {why}.");

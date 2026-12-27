@@ -5,6 +5,7 @@ mod app;
 pub(crate) mod ask;
 mod beside;
 pub(crate) mod carry;
+mod earlier;
 mod events;
 mod extras;
 pub(crate) mod form;
@@ -38,6 +39,7 @@ use cheaphand_text::{Pastes, count, first_line, plural, tilde};
 
 use self::ask::Ask;
 use self::carry::CarryWish;
+pub(crate) use self::earlier::Whole;
 use self::line::Own;
 pub use self::line::{Waiting, When, Which};
 use self::models::Choosing;
@@ -401,6 +403,10 @@ pub struct Chat {
     /// The last entry when the turn began.
     turn_from: u64,
     cut_off: CutOff,
+    /// What was said before the entries.
+    older: earlier::Older,
+    /// How many entries there were that are to be here again.
+    had: u64,
     /// What the user had done, until the server says that it has it.
     on_way: Vec<Ask>,
     /// What to say once the session is open and its history is in view.
@@ -582,6 +588,8 @@ impl Chat {
             stands_in: None,
             turn_from: 0,
             cut_off: CutOff::default(),
+            older: earlier::Older::default(),
+            had: 0,
             on_way: Vec::new(),
             openings: Vec::new(),
             later: None,
@@ -642,6 +650,7 @@ impl Chat {
             live: false,
             open: None,
             reads: false,
+            said: false,
             apart: false,
             parts: Part::all(&body),
             waits: false,
@@ -732,7 +741,7 @@ impl Chat {
     pub fn has_talk(&self) -> bool {
         // All that was said may be put aside by now.
         let said = |e: &Entry| matches!(e.body, Body::User(_) | Body::Pill(_));
-        self.pull.is_some() || self.entries.iter().any(said)
+        self.pull.is_some() || self.is_part() || self.entries.iter().any(said)
     }
 
     /// Whether the server has it on disk, so that it can be opened again. One with an intent is
@@ -859,6 +868,9 @@ impl Chat {
                 o.permissions = None;
             }
         }
+        // A chat beside another is short, and shows as a whole.
+        let had = std::mem::take(&mut self.had);
+        o.last = (!self.is_beside()).then_some(had);
         self.look_around();
         for (_, left) in &mut self.openings {
             *left = true;
@@ -931,6 +943,7 @@ impl Chat {
         self.getting = 0;
         self.stands_in = None;
         self.cut_off = CutOff::default();
+        self.older = earlier::Older::default();
     }
 
     /// Asks for the folder and the settings again.
@@ -968,6 +981,7 @@ impl Chat {
         let cut_off = std::mem::take(&mut self.cut_off);
         let shown = std::mem::take(&mut self.entries);
         let title = std::mem::take(&mut self.title);
+        self.had = shown.len() as u64;
         self.open(&id);
         self.cut_off = cut_off;
         if !id.is_empty() {
