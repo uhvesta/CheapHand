@@ -15,6 +15,7 @@ use gpui::{
     ListOffset, ListState, Pixels, ScrollEvent, Window, canvas, div, list,
 };
 
+use super::breaks::kept;
 use super::copying::talk_area;
 use super::cut::{LONG, Part, parts_of};
 use super::reach::{At, Reach as _};
@@ -480,7 +481,7 @@ impl Pane {
             k.used = used;
             if k.rev != rev {
                 k.rev = rev;
-                k.state.update(cx, |s, cx| s.set_text(text, cx));
+                k.state.update(cx, |s, cx| s.set_text(&kept(text), cx));
             }
             return k.state.clone();
         }
@@ -492,14 +493,14 @@ impl Pane {
                 self.texts.remove(k);
             }
         }
-        let state = cx.new(|cx| TextViewState::markdown(text, cx).hit_testable(true));
-        let kept = Kept {
+        let state = cx.new(|cx| TextViewState::markdown(&kept(text), cx).hit_testable(true));
+        let new = Kept {
             rev,
             state: state.clone(),
             marked: None,
             used,
         };
-        self.texts.insert(key, kept);
+        self.texts.insert(key, new);
         state
     }
 }

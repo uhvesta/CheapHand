@@ -6,7 +6,7 @@ mod scene;
 
 use cheaphand_protocol::Event;
 use image::RgbaImage;
-use scene::{S, Scene, answer, end, start, user};
+use scene::{S, Scene, answer, delta, end, start, user};
 
 const MAC: bool = cfg!(target_os = "macos");
 
@@ -127,6 +127,47 @@ fn a_part_of_it_is_marked() {
     s.press("escape");
     assert_eq!(copied(&mut s), "");
     assert_eq!(s.keys_at(), "Message");
+}
+
+#[test]
+fn an_answer_keeps_its_lines() {
+    // It comes in pieces that end anywhere, and looks the same as one that is there at once.
+    let text = "[A] 1\n[A] 2\n[A] 3\n\n- One\n  more\n- Two costs $5\nand $6\n\nThe end\n\n```\na\nb\n```\n\n> Said\n> so";
+    let reads =
+        "[A] 1\n[A] 2\n[A] 3\n\n- One\nmore\n- Two costs $5\nand $6\n\nThe end\n\na\nb\n\nSaid\nso";
+    let mut pictures = Vec::new();
+    for size in [3, text.len()] {
+        let mut s = Scene::sized(1000., 800., "light").readied();
+        s.all([user("Go"), Event::Busy]);
+        for piece in text.as_bytes().chunks(size) {
+            s.on(delta(std::str::from_utf8(piece).unwrap()));
+        }
+        s.all([answer(text), Event::Idle { aborted: false }]);
+        s.front();
+        s.calm();
+        s.click(600., 700.);
+        s.press(with("a"));
+        assert_eq!(copied(&mut s), format!("Go\n\n{reads}"));
+        // Three clicks take one of its lines.
+        s.clicks(270., 150., 3);
+        pictures.push(s.image());
+        let line = copied(&mut s);
+        assert!(line.starts_with("[A] ") && line.len() == 5, "{line}");
+    }
+    assert_eq!(changed(&pictures[0], &pictures[1]), 0);
+}
+
+#[test]
+fn a_very_long_one_does_too() {
+    let mut s = Scene::sized(1000., 800., "light").readied();
+    let text: Vec<_> = (0..1200).map(|i| format!("[A] line {i}")).collect();
+    let text = text.join("\n");
+    s.all([user("Go"), answer(&text)]);
+    s.front();
+    s.calm();
+    s.click(600., 700.);
+    s.press(with("a"));
+    assert_eq!(copied(&mut s), format!("Go\n\n{text}"));
 }
 
 fn turn(i: usize) -> Vec<Event> {

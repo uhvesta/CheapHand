@@ -10,6 +10,7 @@ use gpui::base::{SelectableText, Textarea};
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Context, Entity, Focusable, FontWeight, Window, actions, canvas, div};
 
+use super::breaks::kept;
 use super::intents::mark;
 use super::panel::plus_minus;
 use super::reach::Reach as _;
@@ -119,7 +120,7 @@ impl Shell {
         if let Some((_, state)) = self.plan.said.as_ref().filter(|s| s.0 == text) {
             return state.clone();
         }
-        let state = cx.new(|cx| TextViewState::markdown(text, cx).selectable(true));
+        let state = cx.new(|cx| TextViewState::markdown(&kept(text), cx).selectable(true));
         self.plan.said = Some((text.to_owned(), state.clone()));
         state
     }

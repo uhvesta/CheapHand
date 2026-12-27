@@ -9,14 +9,15 @@ use crate::line::{
     FAINT, Ground, Ink, Join, Line, Look, QUIET, Styled, TEXT, flow, width_of, wrap, wrap_code,
 };
 
-/// Lays Markdown out in lines of `width` columns.
+/// Lays Markdown out in lines of `width` columns. It keeps the lines that it was written in, as
+/// GitHub does for a comment.
 pub(crate) fn markdown(text: &str, width: usize) -> Vec<Line> {
-    lay(text, width, TEXT, false)
+    lay(text, width, TEXT)
 }
 
-/// The same for a question, which keeps the lines that it was written in.
+/// The same for a question.
 pub(crate) fn asked(text: &str, width: usize, look: Look) -> Vec<Line> {
-    lay(text, width, look, true)
+    lay(text, width, look)
 }
 
 /// The same for words within a line, whatever they begin with.
@@ -27,7 +28,6 @@ pub(crate) fn within_line(text: &str, width: usize, look: Look) -> Vec<Line> {
         &format!("{LEAD}{}", text.replace('\n', " ")),
         usize::MAX / 4,
         look,
-        false,
     );
     let mut spans: Vec<_> = one.into_iter().flat_map(|l| l.spans).collect();
     if let Some(s) = spans.first_mut() {
@@ -37,7 +37,7 @@ pub(crate) fn within_line(text: &str, width: usize, look: Look) -> Vec<Line> {
     flow(&spans, width)
 }
 
-fn lay(text: &str, width: usize, look: Look, breaks: bool) -> Vec<Line> {
+fn lay(text: &str, width: usize, look: Look) -> Vec<Line> {
     let text = clean(text);
     let arena = Bump::new();
     let options =
@@ -49,7 +49,6 @@ fn lay(text: &str, width: usize, look: Look, breaks: bool) -> Vec<Line> {
         frames: Vec::new(),
         spans: Vec::new(),
         looks: vec![look],
-        breaks,
         lists: Vec::new(),
         code: None,
         table: None,
@@ -127,8 +126,6 @@ struct Writer<'a> {
     /// The text of the block that is being read.
     spans: Vec<Piece<'a>>,
     looks: Vec<Look>,
-    /// Lines end where they do in the text.
-    breaks: bool,
     lists: Vec<Item>,
     /// The language and the text of a code block.
     code: Option<(String, String)>,
@@ -185,9 +182,7 @@ impl<'a> Writer<'a> {
                     self.text(l, QUIET);
                 }
             }
-            Event::SoftBreak if self.breaks => self.flush(),
-            Event::SoftBreak => self.text(" ", self.look()),
-            Event::HardBreak => self.flush(),
+            Event::SoftBreak | Event::HardBreak => self.flush(),
             Event::Rule => {
                 self.gap();
                 let wide = self.room().min(40);
@@ -561,6 +556,31 @@ mod tests {
     }
 
     #[test]
+    fn a_text_keeps_its_lines() {
+        assert_eq!(rows("[A] 1\n[A] 2\n[A] 3", 40), ["[A] 1", "[A] 2", "[A] 3"]);
+        assert_eq!(
+            rows("- one\n  more\nand more\n- two\n\n> a\n> b", 40),
+            ["• one", "  more", "  and more", "• two", "", "│ a", "│ b"]
+        );
+        // Each is wrapped by itself, and copied as a line of its own.
+        let ls = markdown("one two three\nfour five", 8);
+        let all: Vec<_> = ls.iter().map(|l| (l.text(), l.join)).collect();
+        assert_eq!(
+            all,
+            [
+                ("one two".into(), Join::Not),
+                ("three".into(), Join::Spaced(1)),
+                ("four".into(), Join::Not),
+                ("five".into(), Join::Spaced(1)),
+            ]
+        );
+        // What stands over several lines goes on looking as it does.
+        let ls = markdown("**a\nb** `c\nd`", 40);
+        assert_eq!(ls[1].text(), "b c d");
+        assert!(ls[0].spans[0].look.bold && ls[1].spans[0].look.bold);
+    }
+
+    #[test]
     fn what_is_wrapped_can_be_put_together_again() {
         let ls = markdown(
             "one two three four\n\n- five six seven eight\n\n```\nnine ten eleven\n```",
@@ -602,7 +622,7 @@ mod tests {
 
     #[test]
     fn an_answer_laid_out_in_parts_looks_as_it_does_at_once() {
-        let text = "# Title\n\nSome **bold** text.\n\n- one\n- two\n\n  more of two\n\n1. first\n\n2. second\n\n```sh\nls\n\nThe end\n```\n\nLast words\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nBye";
+        let text = "# Title\n\nSome **bold** text.\nIn lines\nof its own.\n\n- one\n- two\n\n  more of two\n\n1. first\n\n2. second\n\n```sh\nls\n\nThe end\n```\n\nLast words\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nBye";
         let at = finished(text);
         assert!(text[at..].starts_with("Bye"));
         for (i, _) in text.char_indices() {

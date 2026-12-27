@@ -8,6 +8,7 @@ use gpui::prelude::*;
 use gpui::{App, ClipboardItem, Context, Window};
 
 use super::Shell;
+use super::breaks::kept;
 use crate::editor::Doc;
 use crate::marks::{Area, AreaId, Hand, Row, Said, Scroll, Took, page_text};
 
@@ -36,8 +37,9 @@ pub(super) const fn code_row(at: usize) -> Row {
 
 /// Markdown as it reads, without the signs that format it.
 pub(super) fn plain(t: &str, cx: &mut App) -> Said {
-    let page = cx.new(|cx| TextViewState::markdown(t, cx));
-    let whole = page.read(cx).rendered_text().source() == t;
+    let kept = kept(t);
+    let page = cx.new(|cx| TextViewState::markdown(&kept, cx));
+    let whole = page.read(cx).rendered_text().source() == kept;
     // A very long one would be ready later. Its signs do no harm.
     if whole {
         page_text(&page, cx)
@@ -239,10 +241,15 @@ impl Shell {
 
     /// What stands between two rows.
     fn between(&self, area: AreaId, a: usize, b: usize) -> &'static str {
-        let item = |at| self.panes.get(&area.1).and_then(|p| p.item(at));
-        let (Some(a), Some(b)) = (item(a), item(b)) else {
+        let Some(pane) = self.panes.get(&area.1) else {
             return "\n";
         };
+        let (Some(a), Some(row), Some(b)) = (pane.item(a), pane.row(b), pane.item(b)) else {
+            return "\n";
+        };
+        if a.0 == b.0 {
+            return pane.part(row.key, b.1).map_or("\n\n", |p| p.0.after);
+        }
         let close = self.store.with_state(|d| {
             let t = d.in_view();
             let c = match &t.beside {

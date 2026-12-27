@@ -213,6 +213,7 @@ impl Shell {
             };
             let above = match &piece {
                 // As much as between the paragraphs of one text.
+                Some((p, _)) if part > 0 && p.after != "\n\n" => 0.,
                 Some((p, _)) if part > 0 => gap_over(p.level),
                 _ if near => 2.,
                 _ => 14.,

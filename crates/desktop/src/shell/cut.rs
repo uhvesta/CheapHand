@@ -19,6 +19,8 @@ pub(super) struct Part {
     pub is: u64,
     /// The level of the heading that it begins with, or 0.
     pub level: usize,
+    /// What stands between it and the part before it.
+    pub after: &'static str,
 }
 
 pub(super) fn heading(line: &str) -> usize {
@@ -64,7 +66,9 @@ pub(super) fn parts_of(t: &str) -> Vec<Part> {
             let so_far = at - cuts[cuts.len() - 1];
             let table = line.starts_with('|') || before.starts_with('|');
             let goes_on = !empty && !table && so_far >= PARAGRAPH;
-            if (empty && !opens && so_far >= LEAST || goes_on) && begins(line) {
+            // Within a paragraph no definition begins.
+            let begins = begins(line) || goes_on && line.starts_with('[');
+            if (empty && !opens && so_far >= LEAST || goes_on) && begins {
                 cuts.push(at);
             }
             let mut rest = full;
@@ -96,7 +100,16 @@ fn part(t: &str, range: Range<usize>) -> Part {
     let mut h = DefaultHasher::new();
     let words = &t[range.clone()];
     words.hash(&mut h);
+    let before = &t[..range.start];
+    let last = before.trim_end_matches([' ', '\t', '\r']);
+    let after = match last.strip_suffix('\n') {
+        Some(rest) if rest.trim_end_matches([' ', '\t', '\r']).ends_with('\n') => "\n\n",
+        Some(_) => "\n",
+        None if last.len() < before.len() => " ",
+        None => "",
+    };
     Part {
+        after,
         is: h.finish(),
         level: heading(words.lines().next().unwrap_or_default()),
         range,
@@ -152,7 +165,14 @@ mod tests {
         short(&"é".repeat(20_000));
         short(&"some words ".repeat(5000));
         short(&"a line, and no empty one\n".repeat(3000));
+        short(&"[a line] and no empty one\n".repeat(3000));
+        // It says what they are put together with again.
+        let after = |t: &str| parts_of(t)[1].after;
+        assert_eq!(after(&"é".repeat(20_000)), "");
+        assert_eq!(after(&"a line\n".repeat(3000)), "\n");
+        assert_eq!(after(&long()), "\n\n");
         let words = "some words ".repeat(5000);
+        assert_eq!(after(&words), " ");
         let at = parts_of(&words)[0].range.end;
         assert_eq!(&words[at - 1..at], " ");
         let table = format!("| a |\n|--|\n{}", "| 1 |\n".repeat(5000));
